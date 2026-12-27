@@ -33,7 +33,8 @@ enum ControlsCheck {
         let delegate = AppDelegate()
         NSApp.delegate = delegate
         NSApp.mainMenu = MainMenu.build(appName: "Tabletop")
-        let controller = TabletopWindowController()
+        let controller = TabletopWindowController(useToolbarItem: TabletopWindowController.needsToolbarItem
+                                                    || CommandLine.arguments.contains("--toolbar"))
         guard let window = controller.window, let main = NSApp.mainMenu else {
             print("  FAIL no window")
             return 1
@@ -158,9 +159,10 @@ enum ControlsCheck {
         // own frame view gets first say over every click. It has to win there.
         controller.show(.game(.solitaire), animated: false)
         window.layoutIfNeeded()
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
         t.section("Window chrome")
         if let frameView = window.contentView?.superview,
-           let button = findButton(in: window.contentView) {
+           let button = findButton(in: frameView) {
             let centre = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
             let hit = frameView.hitTest(frameView.convert(centre, from: nil))
             t.check("a click on the Library button lands on it (\(hit.map { String(describing: type(of: $0)) } ?? "nothing"))",
@@ -183,7 +185,7 @@ enum ControlsCheck {
             t.check("the Library button exists", false)
         }
         controller.show(.library, animated: false)
-        t.check("the Library button is hidden in the library", findButton(in: window.contentView) == nil)
+        t.check("the Library button is hidden in the library", findButton(in: window.contentView?.superview) == nil)
 
         // The start and stop calls every game's energy discipline hangs on:
         // one of each, in order, whatever the player does to the window.

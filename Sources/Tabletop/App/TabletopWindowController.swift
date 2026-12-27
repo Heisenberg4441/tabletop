@@ -59,7 +59,15 @@ final class TabletopWindowController: NSWindowController, NSWindowDelegate, NSMe
     static let minimumContentSize = NSSize(width: 960, height: 640)
     private static let windowStateFile = "window.json"
 
-    init() {
+    // Before Liquid Glass, NSToolbarView consumes clicks in the titlebar
+    // even when transparent. Put the control in the actual toolbar there.
+    private static let backItem = NSToolbarItem.Identifier("tabletop.back")
+    static var needsToolbarItem: Bool {
+        if #available(macOS 26.0, *) { return false }
+        return true
+    }
+
+    init(useToolbarItem: Bool = TabletopWindowController.needsToolbarItem) {
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: Self.defaultContentSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -75,12 +83,6 @@ final class TabletopWindowController: NSWindowController, NSWindowDelegate, NSMe
         toolbar.allowsUserCustomization = false
         toolbar.displayMode = .iconOnly
         if #available(macOS 15.0, *) { toolbar.allowsDisplayModeCustomization = false }
-        window.toolbar = toolbar
-        if #available(macOS 26.0, *) {
-            window.toolbarStyle = .unifiedCompact
-        } else {
-            window.toolbarStyle = .unified
-        }
         // Tables are dark, lamp-lit things, and the chrome floating over them
         // is dark glass whatever the system appearance is — light-mode glass
         // over green baize looks like a sticker.
@@ -113,8 +115,14 @@ final class TabletopWindowController: NSWindowController, NSWindowDelegate, NSMe
         libraryButton.identifier = Self.libraryButtonIdentifier
         libraryButton.toolTip = NSLocalizedString("Back to the library (⌘0)", comment: "Library button tooltip")
         libraryButton.isHidden = true
-        libraryButton.translatesAutoresizingMaskIntoConstraints = true
-        chrome.addSubview(libraryButton)
+        if useToolbarItem && !TabletopEnvironment.isRenderingSnapshot {
+            toolbar.delegate = self
+            window.toolbarStyle = .unified
+        } else {
+            window.toolbarStyle = .unifiedCompact
+            chrome.addSubview(libraryButton)
+        }
+        window.toolbar = toolbar
 
         rootView.onLayout = { [weak self] in self?.layoutChrome() }
         window.contentView = rootView
@@ -403,8 +411,10 @@ final class TabletopWindowController: NSWindowController, NSWindowDelegate, NSMe
             x = lights.maxX + 14
             midY = lights.midY
         }
-        libraryButton.frame = CGRect(x: x.rounded(), y: (midY - size.height / 2).rounded(),
-                                     width: size.width, height: size.height)
+        if libraryButton.superview === chrome {
+            libraryButton.frame = CGRect(x: x.rounded(), y: (midY - size.height / 2).rounded(),
+                                         width: size.width, height: size.height)
+        }
 
         // The pills stand 16 points in from the right edge; the title sits in
         // the middle of the window, or — if the pills reach that far — in the
@@ -414,7 +424,7 @@ final class TabletopWindowController: NSWindowController, NSWindowDelegate, NSMe
                                y: (midY - pills.height / 2).rounded(), width: pills.width, height: pills.height)
         let titleWidth = min(360, titleView.label.intrinsicContentSize.width + 24)
         var titleX = (bounds.width - titleWidth) / 2
-        let leftLimit = libraryButton.frame.maxX + 12
+        let leftLimit = x + size.width + 12
         let rightLimit = pills.width > 0 ? pillRow.frame.minX - 12 : bounds.width - 12
         if titleX < leftLimit || titleX + titleWidth > rightLimit {
             titleX = leftLimit + max(0, (rightLimit - leftLimit - titleWidth) / 2)
@@ -589,4 +599,26 @@ final class TabletopWindowController: NSWindowController, NSWindowDelegate, NSMe
 private extension CGRect {
     /// Zero for the null rect `intersection` returns when there is no overlap.
     var coveredArea: CGFloat { isNull || isEmpty ? 0 : width * height }
+}
+
+extension TabletopWindowController: NSToolbarDelegate {
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [Self.backItem, .flexibleSpace]
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarAllowedItemIdentifiers(toolbar)
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        guard identifier == Self.backItem else { return nil }
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = libraryButton.title
+        item.autovalidates = false
+        item.visibilityPriority = .high
+        libraryButton.setFrameSize(libraryButton.intrinsicContentSize)
+        item.view = libraryButton
+        return item
+    }
 }

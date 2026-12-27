@@ -66,6 +66,10 @@ echo "==> Playing solitaire games through the real board"
 "$BINARY" --playtest 40
 echo "==> Checking every button and menu item is wired to something"
 "$BINARY" --controls
+case "$(sw_vers -productVersion)" in
+  14.*|15.*) ;; # The real window already uses an NSToolbarItem.
+  *) "$BINARY" --controls --toolbar ;;
+esac
 echo "==> Rendering the library and the kit gallery off-screen"
 SHOT_DIR="$(mktemp -d)"
 "$BINARY" --shot library "${SHOT_DIR}/library.png" >/dev/null
