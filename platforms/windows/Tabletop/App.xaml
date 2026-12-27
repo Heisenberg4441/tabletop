@@ -28,7 +28,7 @@
                     <VisualState x:Name="Pressed" />
                     <VisualState x:Name="Disabled">
                       <VisualState.Setters>
-                        <Setter TargetName="CardContent.Opacity" Value="0.45" />
+                        <Setter Target="CardContent.Opacity" Value="0.45" />
                       </VisualState.Setters>
                     </VisualState>
                   </VisualStateGroup>
@@ -36,7 +36,7 @@
                     <VisualState x:Name="Unfocused" />
                     <VisualState x:Name="Focused">
                       <VisualState.Setters>
-                        <Setter TargetName="FocusRing.Visibility" Value="Visible" />
+                        <Setter Target="FocusRing.Visibility" Value="Visible" />
                       </VisualState.Setters>
                     </VisualState>
                     <VisualState x:Name="PointerFocused" />
