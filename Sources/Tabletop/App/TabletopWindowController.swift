@@ -68,19 +68,19 @@ final class TabletopWindowController: NSWindowController, NSWindowDelegate, NSMe
         window.title = NSLocalizedString("Tabletop", comment: "window title in the library")
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        // An empty toolbar in the compact unified style, for its height alone:
-        // it makes the titlebar strip 38 points and centres the traffic
-        // lights in it, which leaves the Library capsule and the status pills
-        // (28 points) a proper margin above and below — without it the strip
-        // is 28–32 points and the capsules touch the top edge. It holds no
-        // items and draws nothing; the strip's contents are the window's own
-        // views (see `layoutChrome`), which AppKit passes clicks through to.
+        // Reserve space for the 28 pt Library button and status pills.
+        // On older systems use the full unified toolbar so AppKit leaves
+        // clearance on both sides of the controls beside the traffic lights.
         let toolbar = NSToolbar(identifier: "tabletop.window")
         toolbar.allowsUserCustomization = false
         toolbar.displayMode = .iconOnly
         if #available(macOS 15.0, *) { toolbar.allowsDisplayModeCustomization = false }
         window.toolbar = toolbar
-        window.toolbarStyle = .unifiedCompact
+        if #available(macOS 26.0, *) {
+            window.toolbarStyle = .unifiedCompact
+        } else {
+            window.toolbarStyle = .unified
+        }
         // Tables are dark, lamp-lit things, and the chrome floating over them
         // is dark glass whatever the system appearance is — light-mode glass
         // over green baize looks like a sticker.
