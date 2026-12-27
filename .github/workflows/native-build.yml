@@ -16,12 +16,14 @@ concurrency:
 
 jobs:
   macos:
-    runs-on: macos-26
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
       - name: Select the newest available Xcode
         run: |
-          if [ -d /Applications/Xcode_27.app ]; then sudo xcode-select -s /Applications/Xcode_27.app; fi
+          for xcode in /Applications/Xcode_27.app /Applications/Xcode_26.app; do
+            if [ -d "$xcode" ]; then sudo xcode-select -s "$xcode"; break; fi
+          done
           xcodebuild -version
       - run: ./build.sh
       - run: python3 Tools/engine-smoke.py build/Tabletop.app/Contents/MacOS/Tabletop --engine

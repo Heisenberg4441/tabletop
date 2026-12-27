@@ -35,6 +35,7 @@ Table table;
 static JsonObject *response;
 static const char *current;
 static double pool_aim;
+static gboolean aim_locked;
 static gint64 replay_start, bot_due;
 static const char *automatic;
 
@@ -188,6 +189,7 @@ void table_open(int index) {
     table = (Table){.game = &games[index]};
     current = table.game->name;
     pool_aim = 0;
+    aim_locked = FALSE;
     call_game(NULL, NULL);
 }
 
@@ -196,6 +198,7 @@ void table_new(int choice) {
         return;
     g_autoptr(JsonNode) params = json_from_string(table.game->settings[choice], NULL);
     pool_aim = 0;
+    aim_locked = FALSE;
     call_game("new", json_object_ref(json_node_get_object(params)));
 }
 
@@ -252,6 +255,7 @@ void table_act(int index) {
         JsonObject *p = json_object_new();
         json_object_set_double_member(p, "aim", pool_aim);
         json_object_set_double_member(p, "power", table.value / 100.0);
+        aim_locked = FALSE;
         call_game("shoot", p);
         return;
     }
@@ -354,8 +358,8 @@ static void refresh(void) {
             automatic = options ? "bot" : "advance";
     } else {
         JsonObject *rules = object(game, "rules");
-        const char *hint =
-            json_object_has_member(rules, "ballInHand") ? "Click to place the cue ball" : "Move to aim";
+        const char *hint = json_object_has_member(rules, "ballInHand") ? "Click to aim · Right-click to place"
+                                                                       : "Click to aim";
         if (boolean(response, "over"))
             hint = number(rules, "winner") ? "You lose" : "You win";
         else if (boolean(response, "computer")) {
@@ -367,7 +371,11 @@ static void refresh(void) {
             table.value = 65;
             add_action("Shoot", "pool_shoot");
         }
-        g_snprintf(status, size, "%s   ·   %s", string(rules, "mode"), hint);
+        const char *mode = string(rules, "mode");
+        const char *label = !strcmp(mode, "eightBall")  ? "Eight-ball"
+                            : !strcmp(mode, "nineBall") ? "Nine-ball"
+                                                        : "Practice";
+        g_snprintf(status, size, "%s   ·   %s", label, hint);
     }
     if (boolean(response, "saveFailed"))
         g_strlcpy(status, "Could not save this game. Check available disk space.", size);
@@ -392,8 +400,17 @@ int table_tick(void) {
             return REFRESH;
         }
         if (!next) {
+            // Recover from a timeout or broken pipe on the next visit.
+            engine_stop();
+            int restarted = engine_start();
             table.error = 1;
-            g_strlcpy(table.status, "Could not apply that action. Try again or reopen the game.",
+            table.count = table.maximum = 0;
+            if (!restarted) {
+                g_strlcpy(table.status, "Could not restart the engine. Check the installation.",
+                          sizeof table.status);
+                return REFRESH;
+            }
+            g_strlcpy(table.status, "Could not apply that action. Reopen the game from the library.",
                       sizeof table.status);
             return REFRESH;
         }
@@ -592,12 +609,21 @@ static void draw_pool(cairo_t *cr) {
         if (frame < 0 || (!frame && json_object_has_member(ball, "pocket")) || n < 0 || n > 15)
             continue;
         pool_xy(bx, by, &x, &y);
+        cairo_save(cr);
+        cairo_arc(cr, x, y, 10, 0, 2 * G_PI);
+        cairo_clip(cr);
+        cairo_set_source_rgb(cr, 1, 1, 0.96);
+        cairo_paint(cr);
         cairo_set_source_rgb(cr, colors[n][0], colors[n][1], colors[n][2]);
-        cairo_arc(cr, x, y, 12, 0, 2 * G_PI);
-        cairo_fill(cr);
+        if (n > 8) {
+            cairo_rectangle(cr, x - 11, y - 6, 22, 12);
+            cairo_fill(cr);
+        } else
+            cairo_paint(cr);
+        cairo_restore(cr);
         if (n) {
             cairo_set_source_rgb(cr, 1, 1, 1);
-            cairo_arc(cr, x, y, 7.5, 0, 2 * G_PI);
+            cairo_arc(cr, x, y, 6.5, 0, 2 * G_PI);
             cairo_fill(cr);
             char label[4];
             g_snprintf(label, sizeof label, "%d", n);
@@ -678,11 +704,14 @@ static void durak_play_card(int code) {
     json_object_unref(p);
 }
 
-void table_click(double x, double y, double width, double height) {
-    if (!response || !current || table.busy || table.replay || automatic || boolean(response, "over"))
+void table_click(double x, double y, double width, double height, int secondary) {
+    if (!response || !current || table.error || table.busy || table.replay || automatic ||
+        boolean(response, "over"))
         return;
     double scale = fmin(width / 1000, height / 600);
     if (scale <= 0)
+        return;
+    if (secondary && strcmp(current, "pool"))
         return;
     double lx = (x - width / 2) / scale + 500, ly = (y - height / 2) / scale + 300;
     if (!strcmp(current, "solitaire")) {
@@ -719,7 +748,11 @@ void table_click(double x, double y, double width, double height) {
             durak_play_card(card_code(member(hand, index)));
     } else if (!g_strcmp0(current, "pool")) {
         JsonObject *rules = object(object(response, "state"), "rules");
-        if (json_object_has_member(rules, "ballInHand")) {
+        if (!secondary) {
+            aim_locked = FALSE;
+            aim_locked = table_motion(x, y, width, height);
+        } else if (json_object_has_member(rules, "ballInHand")) {
+            aim_locked = FALSE;
             JsonObject *p = json_object_new();
             json_object_set_double_member(p, "x", (lx - 75) / 850 * 2.54 - 1.27);
             json_object_set_double_member(p, "y", (ly - 80) / 420 * 1.27 - 0.635);
@@ -730,8 +763,8 @@ void table_click(double x, double y, double width, double height) {
 
 int table_motion(double x, double y, double width, double height) {
     double scale = fmin(width / 1000, height / 600);
-    if (!response || !current || strcmp(current, "pool") || table.busy || table.replay || automatic ||
-        scale <= 0)
+    if (aim_locked || !response || !current || strcmp(current, "pool") || table.busy || table.replay ||
+        automatic || scale <= 0)
         return 0;
     JsonArray *balls = array(object(object(response, "state"), "table"), "balls");
     for (guint i = 0; i < json_array_get_length(balls); i++) {

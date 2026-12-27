@@ -12,6 +12,7 @@ namespace Tabletop;
 public sealed partial class MainWindow
 {
     private double poolAim;
+    private bool aimLocked;
     private Canvas? poolCanvas;
     private Line? poolAimLine;
     private readonly Dictionary<int, UIElement> poolBallViews = new();
@@ -29,8 +30,11 @@ public sealed partial class MainWindow
     private void RenderPool()
     {
         poolAnimation.Stop();
+        aimLocked = false;
         var saved = state!["state"]!.AsObject(); var table = saved["table"]!.AsObject();
         status.Text = saved["rules"]!["winner"] is not null ? "Game over" : saved["rules"]!["ballInHand"] is not null ? "Ball in hand" : saved["options"]!["mode"]!.GetValue<string>();
+        if (saved["rules"]!["winner"] is null)
+            status.Text = saved["rules"]!["ballInHand"] is null ? "Click to aim" : "Click to aim · Right-click to place the cue ball";
         var page = new Grid(); page.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var frame = new Border { Width = 1040, Height = 540, Margin = new Thickness(10), Padding = new Thickness(20), Background = new SolidColorBrush(Color.FromArgb(255, 76, 44, 26)), CornerRadius = new CornerRadius(10) };
         poolCanvas = new Canvas { Width = 1000, Height = 500, Background = new SolidColorBrush(Color.FromArgb(255, 25, 100, 72)) };
@@ -65,7 +69,7 @@ public sealed partial class MainWindow
 
     private void PoolPointer(object sender, PointerRoutedEventArgs args)
     {
-        if (poolCanvas is null || poolAnimation.IsEnabled || state?["computer"]?.GetValue<bool>() == true) return;
+        if (aimLocked || poolCanvas is null || poolAnimation.IsEnabled || state?["computer"]?.GetValue<bool>() == true) return;
         var cue = state!["state"]!["table"]!["balls"]!.AsArray().FirstOrDefault(b => b!["number"]!.GetValue<int>() == 0);
         if (cue is null) return;
         var point = args.GetCurrentPoint(poolCanvas).Position; var cuePoint = PoolPoint(cue["position"]);
@@ -74,7 +78,15 @@ public sealed partial class MainWindow
 
     private async void PoolPlace(object sender, PointerRoutedEventArgs args)
     {
-        if (poolCanvas is null || state?["computer"]?.GetValue<bool>() == true || state?["over"]?.GetValue<bool>() == true || state?["state"]?["rules"]?["ballInHand"] is null) return;
+        if (poolCanvas is null || poolAnimation.IsEnabled || state?["computer"]?.GetValue<bool>() == true || state?["over"]?.GetValue<bool>() == true) return;
+        if (!args.GetCurrentPoint(poolCanvas).Properties.IsRightButtonPressed)
+        {
+            aimLocked = false;
+            PoolPointer(sender, args);
+            aimLocked = true;
+            return;
+        }
+        if (state?["state"]?["rules"]?["ballInHand"] is null) return;
         var point = args.GetCurrentPoint(poolCanvas).Position;
         await Run("place", r => { r["x"] = (point.X - 30) / 940 * 2.54 - 1.27; r["y"] = (point.Y - 15) / 470 * 1.27 - 0.635; });
     }
@@ -126,7 +138,7 @@ public sealed partial class MainWindow
         var colors = new[] { "#F4F0DD", "#E5BC23", "#2459A5", "#C43B32", "#66348C", "#DF7628", "#27704C", "#7B2025", "#151515", "#E5BC23", "#2459A5", "#C43B32", "#66348C", "#DF7628", "#27704C", "#7B2025" };
         var grid = new Grid { Width = 28, Height = 28 };
         grid.Children.Add(new Ellipse { Width = 28, Height = 28, Fill = new SolidColorBrush(Color.FromArgb(255, 250, 250, 245)) });
-        var ball = new Ellipse { Width = 24, Height = 24, Fill = new SolidColorBrush((Color)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Color), colors[number])) };
+        var ball = new Ellipse { Width = 24, Height = number > 8 ? 16 : 24, Fill = new SolidColorBrush((Color)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Color), colors[number])) };
         grid.Children.Add(ball);
         if (number > 0) grid.Children.Add(new Ellipse { Width = 16, Height = 16, Fill = new SolidColorBrush(Microsoft.UI.Colors.White) });
         if (number > 0) { var text = Controls.Text(number.ToString(), 10, FontWeights.Bold, Microsoft.UI.Colors.Black); text.HorizontalAlignment = HorizontalAlignment.Center; text.VerticalAlignment = VerticalAlignment.Center; grid.Children.Add(text); }

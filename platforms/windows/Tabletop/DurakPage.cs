@@ -55,12 +55,13 @@ public sealed partial class MainWindow
     private async Task PlayDurak(int code)
     {
         if (state?["state"]?["actor"]?.GetValue<int>() != 0) return;
-        var phase = state["state"]!["phase"]!.GetValue<string>();
-        if (phase is "lead" or "throwIn" or "pileOn") { await Run("play", r => { r["kind"] = "attack"; r["card"] = code; }); return; }
-        if (phase != "defend") return;
         foreach (var node in state["legalActions"]!.AsArray())
         {
             var action = node!.AsObject();
+            if (action["attack"] is JsonObject attack && Controls.CardCode(attack["_0"]) == code)
+            {
+                await Run("play", r => { r["kind"] = "attack"; r["card"] = code; }); return;
+            }
             if (action["defend"] is JsonObject defend && Controls.CardCode(defend["_0"]) == code)
             {
                 await Run("play", r => { r["kind"] = "defend"; r["card"] = code; r["on"] = Controls.CardCode(defend["on"]); }); return;

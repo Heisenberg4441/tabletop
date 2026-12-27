@@ -48,6 +48,8 @@ static void merge_member(JsonObject *parameters, const gchar *key, JsonNode *val
 }
 
 JsonObject *engine_call(const char *game, const char *action, JsonObject *parameters) {
+    if (!process)
+        return NULL;
     g_autoptr(JsonNode) root = json_node_new(JSON_NODE_OBJECT);
     JsonObject *request = json_object_new();
     json_node_take_object(root, request);

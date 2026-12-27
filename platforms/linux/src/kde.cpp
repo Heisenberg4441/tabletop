@@ -41,8 +41,8 @@ class Board final : public QWidget {
     }
 
     void mousePressEvent(QMouseEvent *e) override {
-        if (e->button() == Qt::LeftButton)
-            table_click(e->position().x(), e->position().y(), width(), height());
+        table_click(e->position().x(), e->position().y(), width(), height(), e->button() == Qt::RightButton);
+        update();
     }
 
     void mouseMoveEvent(QMouseEvent *e) override {
@@ -77,6 +77,7 @@ class Window final : public QMainWindow {
         if (table.busy || index < 0)
             return;
         table_open(index);
+        actions->hide();
         pages->setCurrentWidget(board);
         back->setEnabled(true);
         variants->clear();

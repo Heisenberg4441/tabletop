@@ -91,8 +91,9 @@ public sealed partial class MainWindow : Window
             for (int i = 0; i < games.Length; i++)
             {
                 if (i % columns == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                Grid.SetColumn(grid.Children[i], i % columns);
-                Grid.SetRow(grid.Children[i], i / columns);
+                var tile = (Button)grid.Children[i];
+                Grid.SetColumn(tile, i % columns);
+                Grid.SetRow(tile, i / columns);
             }
         }
         Reflow(RootGrid.ActualWidth);

@@ -5,11 +5,15 @@ static GtkWidget *canvas, *actions, *library, *play, *back, *new_game, *heading,
 static GtkWindow *window;
 static gboolean smoke;
 static int visited;
+static guint frame_timer, smoke_timer;
 
 static void draw(GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer data) { table_draw(cr, w, h); }
 
 static void click(GtkGestureClick *gesture, int count, double x, double y, gpointer data) {
-    table_click(x, y, gtk_widget_get_width(canvas), gtk_widget_get_height(canvas));
+    guint button = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+    table_click(x, y, gtk_widget_get_width(canvas), gtk_widget_get_height(canvas),
+                button == GDK_BUTTON_SECONDARY);
+    gtk_widget_queue_draw(canvas);
 }
 
 static void motion(GtkEventControllerMotion *controller, double x, double y, gpointer data) {
@@ -54,6 +58,8 @@ static void variant(GtkButton *button, gpointer data) {
 }
 
 static void open_game(GtkButton *button, gpointer data) {
+    if (table.busy)
+        return;
     int index = GPOINTER_TO_INT(data);
     table_open(index);
     adw_window_title_set_title(ADW_WINDOW_TITLE(heading), table.game->title);
@@ -95,12 +101,20 @@ static gboolean tick(gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
+static gboolean close_window(GtkWindow *sender, gpointer data) {
+    // A close and a frame can be ready in the same main-loop iteration.
+    g_clear_handle_id(&frame_timer, g_source_remove);
+    g_clear_handle_id(&smoke_timer, g_source_remove);
+    return FALSE;
+}
+
 static gboolean smoke_next(gpointer data) {
     if (table.busy)
         return G_SOURCE_CONTINUE;
     if (table.error)
         g_error("Engine failed for %s", table.game->name);
     if (visited == GAME_COUNT) {
+        smoke_timer = 0;
         gtk_window_close(window);
         return G_SOURCE_REMOVE;
     }
@@ -129,7 +143,10 @@ static GtkWidget *make_library(void) {
         GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
         g_autofree char *file = g_strconcat(games[i].name, ".png", NULL);
         g_autofree char *path = asset_path("covers", file);
-        GtkWidget *art = gtk_picture_new_for_filename(path);
+        // Use the display size as the natural size, otherwise GtkFlowBox
+        // reserves the full 768-pixel original and lays out one column.
+        g_autoptr(GdkPixbuf) preview = gdk_pixbuf_new_from_file_at_scale(path, 256, 160, TRUE, NULL);
+        GtkWidget *art = gtk_picture_new_for_pixbuf(preview);
         if (smoke && !gtk_picture_get_paintable(GTK_PICTURE(art)))
             g_error("Missing %s", path);
         gtk_widget_set_size_request(art, 245, 150);
@@ -148,6 +165,7 @@ static GtkWidget *make_library(void) {
     }
     GtkWidget *clamp = adw_clamp_new();
     adw_clamp_set_maximum_size(ADW_CLAMP(clamp), 1140);
+    adw_clamp_set_tightening_threshold(ADW_CLAMP(clamp), 1100);
     adw_clamp_set_child(ADW_CLAMP(clamp), flow);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), clamp);
     return scroll;
@@ -204,6 +222,7 @@ static void activate(AdwApplication *app, gpointer data) {
     gtk_widget_set_size_request(canvas, 580, 348);
     gtk_widget_set_vexpand(canvas, TRUE);
     GtkGesture *press = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(press), 0);
     g_signal_connect(press, "pressed", G_CALLBACK(click), NULL);
     gtk_widget_add_controller(canvas, GTK_EVENT_CONTROLLER(press));
     GtkEventController *pointer = gtk_event_controller_motion_new();
@@ -219,9 +238,10 @@ static void activate(AdwApplication *app, gpointer data) {
     gtk_stack_add_child(GTK_STACK(stack), play);
     home(NULL, NULL);
     gtk_window_present(window);
-    g_timeout_add(16, tick, NULL);
+    g_signal_connect(window, "close-request", G_CALLBACK(close_window), NULL);
+    frame_timer = g_timeout_add(16, tick, NULL);
     if (smoke)
-        g_timeout_add(250, smoke_next, NULL);
+        smoke_timer = g_timeout_add(250, smoke_next, NULL);
 }
 
 int main(int argc, char **argv) {

@@ -31,7 +31,7 @@ void table_open(int index);
 void table_leave(void);
 void table_new(int choice);
 void table_act(int index);
-void table_click(double x, double y, double width, double height);
+void table_click(double x, double y, double width, double height, int secondary);
 int table_motion(double x, double y, double width, double height);
 void table_draw(cairo_t *cr, double width, double height);
 enum { IDLE, REPAINT, REFRESH };
