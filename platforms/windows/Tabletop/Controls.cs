@@ -16,7 +16,7 @@ public static class Controls
     public static readonly string[] Ranks = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
     public static int CardCode(JsonNode? node)
     {
-        if (node is JsonValue value && value.TryGetValue<int>(out var raw)) return raw;
+        if (node is JsonValue value && value.TryGetValue<int>(out var raw)) return raw % 52;
         return node?["code"]?.GetValue<int>() ?? 0;
     }
     public static TextBlock Text(string text, double size = 14, FontWeight? weight = null, Color? color = null) => new()
@@ -52,9 +52,9 @@ public static class Controls
         else
         {
             var color = code / 13 is 1 or 2 ? Color.FromArgb(255, 183, 35, 48) : Color.FromArgb(255, 24, 30, 27);
-            var top = Text($"{rank}\n{suit}", width * 0.21, FontWeights.SemiBold, color); top.Margin = new Thickness(7, 5, 0, 0); grid.Children.Add(top);
+            var top = Text($"{rank}{suit}", width * 0.21, FontWeights.SemiBold, color); top.Margin = new Thickness(7, 5, 0, 0); grid.Children.Add(top);
             var centre = Text(suit, width * 0.48, FontWeights.Normal, color); centre.HorizontalAlignment = HorizontalAlignment.Center; centre.VerticalAlignment = VerticalAlignment.Center; Grid.SetRow(centre, 1); grid.Children.Add(centre);
-            var bottom = Text($"{suit}\n{rank}", width * 0.21, FontWeights.SemiBold, color);
+            var bottom = Text($"{rank}{suit}", width * 0.21, FontWeights.SemiBold, color);
             bottom.RenderTransform = new RotateTransform { Angle = 180 };
             bottom.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
             bottom.HorizontalAlignment = HorizontalAlignment.Right;
@@ -62,6 +62,8 @@ public static class Controls
         }
         border.Child = grid;
         var button = new Button { Content = border, Width = width, Height = width * 1.4, Padding = new Thickness(0), BorderThickness = new Thickness(0), Background = new SolidColorBrush(Colors.Transparent) };
+        button.IsTabStop = click is not null;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, down ? "Face down" : rank + suit);
         if (click is not null) button.Click += click;
         return button;
     }

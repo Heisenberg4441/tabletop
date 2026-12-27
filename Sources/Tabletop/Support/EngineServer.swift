@@ -1,4 +1,3 @@
-#if !os(macOS)
 import Foundation
 
 enum EngineError: Error {
@@ -14,12 +13,17 @@ final class EngineServer {
     private var poker: PokerTable?
     private var pool: PoolMatch?
     private let geometry = PoolTableGeometry.standard
+    // JSON-GLib only stores signed integers. Transport saves as opaque JSON
+    // text where requested so UInt64 seeds survive a round trip unchanged.
+    private var saveAsText = false
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
     func handle(_ request: [String: Any]) throws -> [String: Any] {
         guard let game = request["game"] as? String else { throw EngineError.invalidRequest("Missing game") }
         let action = request["action"] as? String ?? "state"
+        saveAsText = bool(request, "saveAsText")
+        if action == "restore", request["saved"] == nil { throw EngineError.invalidRequest("Missing save") }
         switch game {
         case "solitaire": return try handleSolitaire(action, request)
         case "blackjack": return try handleBlackjack(action, request)
@@ -35,6 +39,8 @@ final class EngineServer {
     }
 
     private func decode<T: Decodable>(_ type: T.Type, _ value: Any) throws -> T {
+        if let text = value as? String { return try decoder.decode(type, from: Data(text.utf8)) }
+        guard value is [String: Any] else { throw EngineError.invalidRequest("Invalid save") }
         let data = try JSONSerialization.data(withJSONObject: value)
         return try decoder.decode(type, from: data)
     }
@@ -57,11 +63,17 @@ final class EngineServer {
         (request[key] as? NSNumber)?.boolValue ?? fallback
     }
     private func card(_ request: [String: Any], _ key: String = "card") -> Card? {
-        guard request.keys.contains(key) else { return nil }
-        return Card(code: UInt8(clamping: int(request, key)))
+        let code = int(request, key, -1)
+        guard (0..<52).contains(code) else { return nil }
+        return Card(code: UInt8(code))
     }
     private func response<S: Encodable, T: Encodable>(_ game: String, state: S, saved: T, extra: [String: Any] = [:]) throws -> [String: Any] {
-        var result: [String: Any] = ["ok": true, "game": game, "state": try object(state), "saved": try object(saved)]
+        var result: [String: Any] = ["ok": true, "game": game, "state": try object(state)]
+        if saveAsText {
+            result["saved"] = String(decoding: try encoder.encode(saved), as: UTF8.self)
+        } else {
+            result["saved"] = try object(saved)
+        }
         for (key, value) in extra { result[key] = value }
         return result
     }
@@ -70,10 +82,15 @@ final class EngineServer {
 
     private func handleSolitaire(_ action: String, _ request: [String: Any]) throws -> [String: Any] {
         if action == "restore", let saved = request["saved"] {
-            solitaire = Game(restoring: try decode(SavedGame.self, saved))
+            let deal = try decode(SavedGame.self, saved)
+            guard deal.state.tableau.count == 7, deal.state.foundations.count == 4,
+                  deal.state.foundations.allSatisfy({ $0 <= 13 }), deal.state.isConsistent else {
+                throw EngineError.invalidRequest("Invalid deal")
+            }
+            solitaire = Game(restoring: deal)
         } else if action == "new" || solitaire == nil {
             var options = GameOptions()
-            options.drawCount = max(1, min(3, int(request, "drawCount", 1)))
+            options.drawCount = int(request, "drawCount") == 3 ? 3 : 1
             options.scoring = ScoringMode(rawValue: string(request, "scoring", "standard")) ?? .standard
             options.redealLimit = request["redealLimit"] is NSNull ? nil : (request.keys.contains("redealLimit") ? int(request, "redealLimit") : GameOptions.defaultRedealLimit(scoring: options.scoring, drawCount: options.drawCount))
             let deal = int(request, "dealNumber", 0)
@@ -118,7 +135,7 @@ final class EngineServer {
         case "wasteTableau": return .wasteToTableau(column: int(request, "column"))
         case "tableauFoundation": return .tableauToFoundation(column: int(request, "column"))
         case "tableauTableau": return .tableauToTableau(from: int(request, "from"), to: int(request, "to"), count: int(request, "count", 1))
-        case "foundationTableau": return .foundationToTableau(suit: Suit(rawValue: UInt8(int(request, "suit"))) ?? .clubs, column: int(request, "column"))
+        case "foundationTableau": return .foundationToTableau(suit: Suit(rawValue: UInt8(clamping: int(request, "suit"))) ?? .clubs, column: int(request, "column"))
         case "draw": return .draw(count: int(request, "count", 1))
         case "recycle": return .recycle
         default: return nil
@@ -132,10 +149,13 @@ final class EngineServer {
             blackjack = try decode(BlackjackEngine.self, saved)
         } else if action == "new" || blackjack == nil {
             var rules = BlackjackRules()
-            rules.decks = int(request, "decks", rules.decks)
+            rules.decks = min(8, max(1, int(request, "decks", rules.decks)))
             rules.dealerHitsSoft17 = bool(request, "hitSoft17", rules.dealerHitsSoft17)
             blackjack = BlackjackEngine(rules: rules, seed: uint(request, "seed", UInt64.random(in: 1...UInt64.max)))
         } else if var game = blackjack {
+            if game.phase == .settled && ["bet", "rebet", "resetBankroll"].contains(action) {
+                game.collect()
+            }
             switch action {
             case "bet": game.addToBet(int(request, "amount"))
             case "removeBet": game.removeFromBet(int(request, "amount"))
@@ -158,7 +178,8 @@ final class EngineServer {
             "phase": game.phase.rawValue, "needsAdvance": game.needsAdvance,
             "legalActions": game.legalActions().map(\.rawValue).sorted(),
             "bankroll": try object(game.bankroll), "pendingBet": game.pendingBet,
-            "isBroke": game.isBroke,
+            "isBroke": game.isBroke, "canDeal": game.canDeal, "canRebet": game.canRebet,
+            "totals": game.round?.hands.map { $0.total.total } ?? [],
         ])
     }
 
@@ -223,7 +244,9 @@ final class EngineServer {
             case "advance": game.advance()
             case "bot":
                 if let seat = game.toAct, seat != 0 { try game.apply(PokerBot.decide(table: game, seat: seat).action) }
-            case "play": try game.apply(pokerAction(request))
+            case "play":
+                guard game.toAct == 0 else { throw EngineError.invalidRequest("Not your turn") }
+                try game.apply(pokerAction(request))
             case "topUp": game.topUp(seat: 0)
             case "state": break
             default: throw EngineError.invalidRequest("Unknown poker action \(action)")
@@ -232,6 +255,11 @@ final class EngineServer {
         }
         guard let game = poker else { throw EngineError.invalidRequest("No poker game") }
         var extra: [String: Any] = ["phase": game.phase.rawValue, "street": game.street.rawValue, "pot": game.potTotal]
+        extra["canTopUp"] = game.canTopUp(seat: 0)
+        if game.isAtHandBoundary, let summary = game.lastSummary {
+            let headline = summary.headline(names: game.players.map(\.name), humanSeat: 0)
+            extra["result"] = [headline.title, headline.subtitle].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
         if let options = game.options() {
             extra["options"] = [
                 "seat": options.seat, "canFold": options.canFold, "canCheck": options.canCheck,
@@ -244,14 +272,15 @@ final class EngineServer {
         return try response("poker", state: game, saved: game, extra: extra)
     }
 
-    private func pokerAction(_ request: [String: Any]) -> PokerAction {
+    private func pokerAction(_ request: [String: Any]) throws -> PokerAction {
         switch string(request, "kind") {
         case "fold": return .fold
         case "check": return .check
         case "call": return .call
         case "bet": return .bet(int(request, "total"))
         case "raise": return .raise(int(request, "total"))
-        default: return .allIn
+        case "allIn": return .allIn
+        default: throw EngineError.invalidRequest("Unknown poker action")
         }
     }
 
@@ -260,7 +289,9 @@ final class EngineServer {
     private func handlePool(_ action: String, _ request: [String: Any]) throws -> [String: Any] {
         var replay: [String: Any]? = nil
         if action == "restore", let saved = request["saved"] {
-            pool = try decode(PoolSavedGame.self, saved).match
+            let save = try decode(PoolSavedGame.self, saved)
+            guard save.isPlausible, save.rules.shotCount >= 0 else { throw EngineError.invalidRequest("Invalid pool save") }
+            pool = save.match
         } else if action == "new" || pool == nil {
             var options = PoolOptions()
             options.mode = PoolMode(rawValue: string(request, "mode", "eightBall")) ?? .eightBall
@@ -268,6 +299,9 @@ final class EngineServer {
             pool = PoolMatch.start(options, seed: uint(request, "seed", UInt64.random(in: 1...UInt64.max)),
                                    breaker: PoolSeat.you, opponentName: "Anna")
         } else if var game = pool {
+            if action != "state" && (game.isOver || game.shooterIsComputer != (action == "bot")) {
+                throw EngineError.invalidRequest("Not the current shooter")
+            }
             switch action {
             case "shoot":
                 var shot = PoolShot(aim: double(request, "aim"), power: double(request, "power", 0.6),
@@ -292,7 +326,7 @@ final class EngineServer {
             pool = game
         }
         guard let game = pool else { throw EngineError.invalidRequest("No pool game") }
-        var extra: [String: Any] = ["over": game.isOver, "computer": game.shooterIsComputer]
+        var extra: [String: Any] = ["over": game.isOver, "computer": !game.isOver && game.shooterIsComputer]
         if let replay { extra["replay"] = replay }
         return try response("pool", state: PoolSavedGame(game, aim: 0), saved: PoolSavedGame(game, aim: 0), extra: extra)
     }
@@ -318,4 +352,22 @@ final class EngineServer {
                 "continues": summary.continues]
     }
 }
-#endif
+
+func runEngine() {
+    let server = EngineServer()
+    while let line = readLine() {
+        let response: [String: Any]
+        do {
+            guard let data = line.data(using: .utf8),
+                  let request = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw EngineError.invalidRequest("Expected a JSON object")
+            }
+            response = try server.handle(request)
+        } catch {
+            response = ["ok": false, "error": String(describing: error)]
+        }
+        let data = (try? JSONSerialization.data(withJSONObject: response))
+            ?? Data(#"{"ok":false,"error":"Invalid response"}"#.utf8)
+        FileHandle.standardOutput.write(data + Data([10]))
+    }
+}

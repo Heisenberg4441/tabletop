@@ -47,7 +47,8 @@ public sealed partial class MainWindow
         if (actor == 0 && phase == "defend") actions.Children.Add(Controls.Button("Take", async (_, _) => await Run("play", r => r["kind"] = "take")));
         if (actor == 0 && phase is "throwIn" or "pileOn") actions.Children.Add(Controls.Button(phase == "pileOn" ? "Done" : "Bito / Pass", async (_, _) => await Run("play", r => r["kind"] = "pass")));
         page.Children.Add(actions); content.Children.Add(page);
-        if (game["result"] is not null) status.Text += "  ·  Game over";
+        if (game["result"] is JsonObject result)
+            status.Text += result["draw"] is not null ? "  ·  Draw" : result["durak"]?["_0"]?.GetValue<int>() == 0 ? "  ·  You lose" : "  ·  You win";
         else if (actor > 0) { timer.Interval = TimeSpan.FromMilliseconds(500); timer.Start(); }
     }
 
@@ -60,7 +61,7 @@ public sealed partial class MainWindow
         foreach (var node in state["legalActions"]!.AsArray())
         {
             var action = node!.AsObject();
-            if (action["defend"] is JsonObject defend && Controls.CardCode(defend["card"]) == code)
+            if (action["defend"] is JsonObject defend && Controls.CardCode(defend["_0"]) == code)
             {
                 await Run("play", r => { r["kind"] = "defend"; r["card"] = code; r["on"] = Controls.CardCode(defend["on"]); }); return;
             }

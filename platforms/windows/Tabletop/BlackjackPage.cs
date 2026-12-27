@@ -24,10 +24,14 @@ public sealed partial class MainWindow
             page.Children.Add(CardRow(round["dealer"]!.AsArray(), round["isHoleRevealed"]?.GetValue<bool>() != true ? 1 : -1));
             var hands = round["hands"]!.AsArray();
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 28, HorizontalAlignment = HorizontalAlignment.Center };
+            var index = 0;
             foreach (var hand in hands)
             {
                 var panel = new StackPanel { Spacing = 6 }; panel.Children.Add(CardRow(hand!["cards"]!.AsArray()));
-                panel.Children.Add(Controls.Text($"{hand["result"]?.GetValue<string>() ?? "Playing"}  ·  Bet {hand["bet"]}", 12)); row.Children.Add(panel);
+                var active = round["active"]?.GetValue<int>() == index && state["phase"]?.GetValue<string>() == "playerTurn";
+                var result = hand["result"]?.GetValue<string>() ?? (active ? "Your turn" : "");
+                panel.Children.Add(Controls.Text($"{result}  ·  {state["totals"]?[index++]} points  ·  Bet {hand["bet"]}", 13));
+                row.Children.Add(panel);
             }
             page.Children.Add(row);
         }
@@ -40,9 +44,13 @@ public sealed partial class MainWindow
         if (phase is "betting" or "settled")
         {
             var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
-            foreach (var amount in new[] { 5, 25, 100, 500, 1000 }) chips.Children.Add(Controls.Button(amount.ToString(), async (_, _) => await Run("bet", r => r["amount"] = amount)));
+            foreach (var amount in new[] { 5, 10, 25, 100, 500 }) chips.Children.Add(Controls.Button(amount.ToString(), async (_, _) => await Run("bet", r => r["amount"] = amount)));
             controls.Children.Add(chips);
-            controls.Children.Add(Controls.Row(Controls.Button("Deal", async (_, _) => await Run("deal"), true), Controls.Button("Rebet", async (_, _) => await Run("rebet")), Controls.Button("Clear", async (_, _) => await Run("clearBet"))));
+            var deal = Controls.Button("Deal", async (_, _) => await Run("deal"), true);
+            deal.IsEnabled = state["canDeal"]!.GetValue<bool>();
+            var rebet = Controls.Button("Rebet", async (_, _) => await Run("rebet"));
+            rebet.IsEnabled = state["canRebet"]!.GetValue<bool>();
+            controls.Children.Add(Controls.Row(deal, rebet, Controls.Button("Clear", async (_, _) => await Run("clearBet"))));
         }
         else if (phase == "insurance")
         {

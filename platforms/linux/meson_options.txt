@@ -1,0 +1,2 @@
+option('gnome', type: 'boolean', value: true)
+option('kde', type: 'boolean', value: true)

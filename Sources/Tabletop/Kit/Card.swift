@@ -93,6 +93,14 @@ struct Card: Hashable, Codable, Sendable, CustomStringConvertible {
         self.code = code
     }
 
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        code = try container.decode(UInt8.self, forKey: .code)
+        guard code < 52 else {
+            throw DecodingError.dataCorruptedError(forKey: .code, in: container, debugDescription: "Invalid card")
+        }
+    }
+
     init(_ suit: Suit, _ rank: Rank) {
         self.code = suit.rawValue &* 13 &+ (rank.rawValue &- 1)
     }

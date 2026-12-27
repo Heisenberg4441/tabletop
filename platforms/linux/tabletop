@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+base=$(dirname "$(readlink -f "$0")")
+case "${TABLETOP_DESKTOP:-${XDG_CURRENT_DESKTOP:-${DESKTOP_SESSION:-}}}" in
+    *KDE*|*Plasma*|*plasma*|kde) shell=tabletop-kde ;;
+    *) shell=tabletop-ui ;;
+esac
+exec "$base/$shell" "$@"

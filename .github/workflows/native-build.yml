@@ -18,53 +18,62 @@ jobs:
   macos:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Select the newest available Xcode
         run: |
           if [ -d /Applications/Xcode_27.app ]; then sudo xcode-select -s /Applications/Xcode_27.app; fi
           xcodebuild -version
-      - run: ./build.sh --debug
-      - uses: actions/upload-artifact@v4
+      - run: ./build.sh
+      - run: python3 Tools/engine-smoke.py build/Tabletop.app/Contents/MacOS/Tabletop --engine
+      - uses: actions/upload-artifact@v6
         with:
           name: tabletop-macos
-          path: build/Tabletop.app
+          path: build/tabletop-macos-*.zip
           if-no-files-found: error
 
   linux:
     runs-on: ubuntu-24.04
-    container: swift:5.9-jammy
     steps:
-      - uses: actions/checkout@v4
-      - name: Install GNOME build dependencies
+      - uses: actions/checkout@v6
+      - name: Install GNOME and KDE build dependencies
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends meson ninja-build pkg-config libgtk-4-dev libadwaita-1-dev libjson-glib-dev python3
-      - name: Build the shared Swift engine
-        run: swift build -c release --build-path .build-linux
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends meson ninja-build pkg-config libgtk-4-dev libadwaita-1-dev libjson-glib-dev qt6-base-dev xvfb xauth dbus-x11 dpkg-dev
+      - name: Build the shared engine with the Swift runtime linked in
+        run: |
+          swift --version
+          swift build -c release --build-path .build-linux --static-swift-stdlib
       - name: Test the engine
-        timeout-minutes: 4
+        timeout-minutes: 5
         run: python3 Tools/engine-smoke.py .build-linux/release/Tabletop
-      - name: Build the GNOME shell
+      - name: Build both shells and the Debian package
         run: |
-          meson setup platforms/linux/build platforms/linux
+          meson setup --buildtype=release platforms/linux/build platforms/linux
           ninja -C platforms/linux/build
-      - name: Package Linux
+          platforms/linux/package.sh
+      - name: Test the installed launchers and all five tables
+        timeout-minutes: 3
         run: |
-          mkdir -p release/engine
-          cp .build-linux/release/Tabletop release/engine/
-          cp platforms/linux/build/tabletop-ui release/
-          tar -C release -czf "$PWD/tabletop-linux-x64.tar.gz" .
-          mv tabletop-linux-x64.tar.gz release/
-      - uses: actions/upload-artifact@v4
+          sudo apt-get install -y --no-install-recommends ./release/tabletop-linux-amd64.deb
+          cd "$RUNNER_TEMP"
+          export XDG_DATA_HOME="$(mktemp -d)" TABLETOP_SMOKE=1 G_DEBUG=fatal-criticals
+          export GTK_A11Y=none GSK_RENDERER=cairo
+          for desktop in GNOME KDE; do
+            XDG_CURRENT_DESKTOP="$desktop" timeout 60s dbus-run-session -- xvfb-run -a /usr/bin/tabletop
+          done
+      - uses: actions/upload-artifact@v6
         with:
           name: tabletop-linux
-          path: release/tabletop-linux-x64.tar.gz
+          path: release/tabletop-linux-*
           if-no-files-found: error
 
   windows:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
       - uses: compnerd/gha-setup-swift@main
         with:
           swift-version: swift-6.2.3-release
@@ -85,31 +94,36 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force release/ui/engine
           Copy-Item .build-windows/release/Tabletop.exe release/ui/engine/
-          Copy-Item "$env:LOCALAPPDATA\Programs\Swift\Runtimes\6.2.3\usr\bin\*.dll" release/ui/
+          Copy-Item "$env:LOCALAPPDATA\Programs\Swift\Runtimes\6.2.3\usr\bin\*.dll" release/ui/engine/
           Compress-Archive -Path release/ui/* -DestinationPath release/tabletop-windows-x64.zip
-      - name: Smoke-test the Windows shell
+      - name: Test the extracted Windows application without a system Swift runtime
         shell: pwsh
+        timeout-minutes: 4
         run: |
-          $started = Get-Date
-          $app = Start-Process "$PWD/release/ui/Tabletop.exe" -WorkingDirectory "$PWD/release/ui" -PassThru
-          Start-Sleep -Seconds 15
-          $app.Refresh()
-          $startupLog = "$env:LOCALAPPDATA/Tabletop/startup-error.log"
-          if (Test-Path $startupLog) { Get-Content $startupLog }
+          Expand-Archive release/tabletop-windows-x64.zip "$env:RUNNER_TEMP/Tabletop package"
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $exe = "$env:RUNNER_TEMP/Tabletop package/Tabletop.exe"
+          $log = "$env:LOCALAPPDATA/Tabletop/startup-error.log"
+          $app = Start-Process $exe -WorkingDirectory $env:RUNNER_TEMP -ArgumentList '--smoke-test' -PassThru
           try {
-            if ($app.HasExited) {
-              Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $started } -ErrorAction SilentlyContinue |
-                Where-Object { $_.ProviderName -in '.NET Runtime', 'Application Error', 'Windows Error Reporting' } |
-                Select-Object -First 10 | Format-List ProviderName, Id, LevelDisplayName, Message
-              throw "Tabletop.exe exited during startup with code $($app.ExitCode)."
-            }
-            if ($app.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Tabletop.exe is running but has no main window.' }
-            Write-Output "Windows shell opened a main window: $($app.MainWindowTitle)"
-          }
-          finally {
+            if (!$app.WaitForExit(90000)) { throw 'Timed out opening game pages' }
+            if ($app.ExitCode -ne 0) { throw "Windows smoke test exited with $($app.ExitCode)" }
+          } finally {
+            if (Test-Path $log) { Get-Content $log }
             if (!$app.HasExited) { Stop-Process -Id $app.Id -Force }
           }
-      - uses: actions/upload-artifact@v4
+          $app = Start-Process $exe -WorkingDirectory $env:RUNNER_TEMP -PassThru
+          try {
+            Start-Sleep -Seconds 10
+            $app.Refresh()
+            if ($app.HasExited -or $app.MainWindowHandle -eq [IntPtr]::Zero -or $app.MainWindowTitle -ne 'Tabletop') {
+              throw 'The packaged app did not open a Tabletop window'
+            }
+          } finally {
+            if (Test-Path $log) { Get-Content $log }
+            if (!$app.HasExited) { Stop-Process -Id $app.Id -Force }
+          }
+      - uses: actions/upload-artifact@v6
         with:
           name: tabletop-windows
           path: release/tabletop-windows-x64.zip

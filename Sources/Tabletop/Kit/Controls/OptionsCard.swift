@@ -160,17 +160,16 @@ final class OptionsCard: NSView {
         autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
         frame.origin = CGPoint(x: ((host.bounds.width - frame.width) / 2).rounded(),
                                y: ((host.bounds.height - frame.height) / 2).rounded())
-        scrim.addSubview(self)
-        layoutSubtreeIfNeeded()
-        Self.presented.removeAll { $0.card == nil || $0.card === self }
-        Self.presented.append(WeakCard(card: self))
-
         if let responder = host.window?.firstResponder, !(responder is OptionsCard) {
             previousResponder = responder
         } else {
             previousResponder = host
         }
-        host.window?.makeFirstResponder(self)
+        scrim.addSubview(self)
+        layoutSubtreeIfNeeded()
+        Self.presented.removeAll { $0.card == nil || $0.card === self }
+        Self.presented.append(WeakCard(card: self))
+
         focus(row: 0)
 
         if animated && Motion.isEnabled {
@@ -213,6 +212,9 @@ final class OptionsCard: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard isPresented, let window else { return }
+        // Take focus now, including when a whole table is attached at once.
+        // AppKit may reset the responder while replacing the content view.
+        window.makeFirstResponder(self)
         DispatchQueue.main.async { [weak self, weak window] in
             MainActor.assumeIsolated {
                 guard let self, let window, self.isPresented, self.window === window else { return }

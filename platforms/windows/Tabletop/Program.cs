@@ -29,6 +29,7 @@ internal static class Program
         var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tabletop");
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory, "startup-error.log"), text);
+        if (Environment.GetCommandLineArgs().Contains("--smoke-test")) Environment.Exit(1);
         MessageBoxW(IntPtr.Zero, text, "Tabletop startup error", 0x10);
     }
 

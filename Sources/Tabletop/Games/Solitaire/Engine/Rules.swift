@@ -236,6 +236,7 @@ extension GameState {
                           foundationFirst: foundationFirst)
 
         case .tableauCard(let column, let depthFromTop):
+            guard tableau.indices.contains(column), depthFromTop >= 0 else { return nil }
             let up = tableau[column].up
             guard depthFromTop < up.count else { return nil }
             let count = depthFromTop + 1

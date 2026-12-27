@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Tabletop
+Comment=Play five classic table games
+Comment[ru]=Пять классических настольных игр
+Exec=tabletop
+Icon=com.tabletop.games
+Terminal=false
+Categories=Game;CardGame;BoardGame;

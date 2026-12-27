@@ -89,7 +89,10 @@ extension KitTests {
         let early = OptionsCard(title: "New Game", rows: [])
         early.present(in: loose, animated: false)
         window.contentView = loose
-        pump(0.05)
+        let deadline = Date().addingTimeInterval(2)
+        repeat {
+            pump(0.01)
+        } while window.firstResponder !== early && Date() < deadline
         t.check("a card presented before its table reached a window takes the keyboard there",
                 window.firstResponder === early)
         early.dismiss(animated: false)

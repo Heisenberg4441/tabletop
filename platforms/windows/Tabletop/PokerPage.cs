@@ -17,6 +17,8 @@ public sealed partial class MainWindow
     {
         var game = state!["state"]!.AsObject(); var players = game["players"]!.AsArray(); var options = state["options"]?.AsObject();
         status.Text = $"{state["street"]}  ·  Pot {state["pot"]}";
+        if (state["result"] is JsonValue result) status.Text = result.GetValue<string>();
+        if (state["phase"]!.GetValue<string>() == "gameOver") status.Text += "  ·  Game over";
         var page = new StackPanel { Spacing = 12, Margin = new Thickness(0, 12, 0, 8) };
         var seats = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Center };
         for (var i = 1; i < players.Count; i++) seats.Children.Add(PokerSeat(players[i]!.AsObject(), game, i));
@@ -42,7 +44,7 @@ public sealed partial class MainWindow
         else if (state["phase"]!.GetValue<string>() == "betweenHands")
         {
             actions.Children.Add(Controls.Button("Next hand", async (_, _) => await Run("startHand"), true));
-            actions.Children.Add(Controls.Button("Top up", async (_, _) => await Run("topUp")));
+            if (state["canTopUp"]!.GetValue<bool>()) actions.Children.Add(Controls.Button("Top up", async (_, _) => await Run("topUp")));
         }
         page.Children.Add(actions); content.Children.Add(page);
         if (state["phase"]!.GetValue<string>() == "streetComplete" || options?["seat"]?.GetValue<int>() > 0)

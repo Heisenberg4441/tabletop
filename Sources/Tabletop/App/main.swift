@@ -41,12 +41,14 @@ let arguments = CommandLine.arguments
 /// other `--flag` is an option of that mode (a game may read its own through
 /// `TabletopEnvironment.value(of:)`), so nothing more is checked.
 let tabletopHarnessModes: Set<String> = [
-    "--selftest", "--playtest", "--controls", "--shot", "--benchmark", "--preview", "--icon", "--sounds", "--golden",
+    "--selftest", "--playtest", "--controls", "--shot", "--benchmark", "--preview", "--icon", "--sounds", "--golden", "--covers",
 ]
 
 let tabletopUsage = """
 usage: Tabletop [mode]
   (no mode)                    the app; --demo also plays solitaire by itself
+  --covers <directory>         render the native shells’ library artwork
+  --engine                     JSON engine on standard input and output
   --selftest [kit|<game>]      invariants for the kit and every game
   --playtest [N]               N solitaire games through the real board
   --controls                   every menu item and button reaches a handler
@@ -100,6 +102,7 @@ func operand(after flag: String, offset: Int = 1) -> String? {
 
 @MainActor
 func launch() {
+    if arguments.dropFirst().first == "--engine" { runEngine(); return }
     if arguments.contains("--help") || arguments.contains("-h") {
         print(tabletopUsage, terminator: "")
         exit(0)
@@ -132,6 +135,16 @@ func launch() {
         enterHarness()
         exit(Preview.renderDeck(to: operand(after: "--preview") ?? "deck.png",
                                 apple: !arguments.contains("--flat")))
+    }
+    if arguments.contains("--covers") {
+        enterHarness()
+        guard let directory = operand(after: "--covers") else { exit(2) }
+        for game in GameID.allCases {
+            let path = URL(fileURLWithPath: directory).appendingPathComponent(game.rawValue + ".png")
+            guard let image = LibraryArtwork.image(for: game, size: CGSize(width: 384, height: 240), scale: 2),
+                  LayerSnapshot.writePNG(image, to: path.path) else { exit(1) }
+        }
+        exit(0)
     }
     if arguments.contains("--icon") {
         enterHarness()
@@ -170,24 +183,5 @@ MainActor.assumeIsolated {
     launch()
 }
 #else
-import Foundation
-
-let server = EngineServer()
-while let line = readLine() {
-    let response: [String: Any]
-    do {
-        guard let data = line.data(using: .utf8),
-              let request = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw EngineError.invalidRequest("Expected a JSON object")
-        }
-        response = try server.handle(request)
-    } catch {
-        response = ["ok": false, "error": String(describing: error)]
-    }
-    if let data = try? JSONSerialization.data(withJSONObject: response),
-       let output = String(data: data, encoding: .utf8) {
-        print(output)
-        fflush(stdout)
-    }
-}
+runEngine()
 #endif

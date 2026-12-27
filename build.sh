@@ -16,8 +16,8 @@ cd "$(dirname "$0")"
 
 APP_NAME="Tabletop"
 BUNDLE_ID="com.tabletop.games"
-VERSION="1.0"
-BUILD="1"
+VERSION="${TABLETOP_VERSION:-2.1.0}"
+BUILD="${GITHUB_RUN_NUMBER:-1}"
 CONFIG="release"
 INSTALL=0
 
@@ -127,10 +127,16 @@ PLIST
 printf 'APPL????' > "${CONTENTS}/PkgInfo"
 plutil -lint "${CONTENTS}/Info.plist" >/dev/null
 
-echo "==> Signing (ad-hoc)"
+echo "==> Signing"
 # An ad-hoc signature is enough to run locally and keeps macOS from nagging on
 # every launch; it is not a Developer ID and cannot be notarised.
-codesign --force --sign - --timestamp=none "$APP" 2>/dev/null
+if [ -n "${DEVELOPER_ID:-}" ]; then
+  codesign --force --options runtime --timestamp --sign "$DEVELOPER_ID" "$APP"
+else
+  codesign --force --sign - --timestamp=none "$APP"
+fi
+codesign --verify --strict --verbose "$APP"
+ditto -c -k --keepParent "$APP" "build/tabletop-macos-$(uname -m).zip"
 
 SIZE=$(du -sh "$APP" | cut -f1)
 echo "==> Built ${APP} (${SIZE})"
