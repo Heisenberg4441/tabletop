@@ -74,6 +74,7 @@ try:
 
     poker = call("poker", "new", opponents=2, seed=42)
     assert len(poker["state"]["players"]) == 3
+    assert poker["street"] == poker["state"]["street"] == 0
     for _ in range(20):
         state = call("poker")
         if state["phase"] == "streetComplete":

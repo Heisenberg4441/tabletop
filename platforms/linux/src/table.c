@@ -330,7 +330,9 @@ static void refresh(void) {
             add_action("Pass", "pass_special");
     } else if (!strcmp(current, "poker")) {
         JsonObject *options = object(response, "options");
-        g_snprintf(status, size, "%s   ·   Pot %d", string(response, "street"), number(response, "pot"));
+        static const char *streets[] = {"Preflop", "Flop", "Turn", "River", "Showdown"};
+        int street = number(response, "street");
+        g_snprintf(status, size, "%s   ·   Pot %d", streets[CLAMP(street, 0, 4)], number(response, "pot"));
         if (options && !number(options, "seat")) {
             if (boolean(options, "canFold"))
                 add_action("Fold", "poker_fold");
@@ -559,7 +561,8 @@ static void draw_poker(cairo_t *cr) {
         JsonArray *cards = array(p, "holeCards");
         for (guint k = 0; k < json_array_get_length(cards); k++)
             draw_card(cr, card_code(member(cards, k)),
-                      !boolean(game, "handsAreRevealed") || !strcmp(string(p, "status"), "folded"),
+                      (!boolean(game, "handsAreRevealed") && number(game, "street") != 4) ||
+                          !strcmp(string(p, "status"), "folded"),
                       x + k * 46, 55, 42);
     }
     card_row(cr, array(game, "board"), 500, 205, -1);

@@ -16,14 +16,12 @@ concurrency:
 
 jobs:
   macos:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v6
-      - name: Select the newest available Xcode
+      - name: Select Xcode with the Liquid Glass SDK
         run: |
-          for xcode in /Applications/Xcode_27.app /Applications/Xcode_26.app; do
-            if [ -d "$xcode" ]; then sudo xcode-select -s "$xcode"; break; fi
-          done
+          sudo xcode-select -s /Applications/Xcode_26.3.app
           xcodebuild -version
       - run: ./build.sh
       - run: python3 Tools/engine-smoke.py build/Tabletop.app/Contents/MacOS/Tabletop --engine

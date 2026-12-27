@@ -16,7 +16,11 @@ public sealed partial class MainWindow
     private void RenderPoker()
     {
         var game = state!["state"]!.AsObject(); var players = game["players"]!.AsArray(); var options = state["options"]?.AsObject();
-        status.Text = $"{state["street"]}  ·  Pot {state["pot"]}";
+        var street = state["street"]!.GetValue<int>() switch
+        {
+            0 => "Preflop", 1 => "Flop", 2 => "Turn", 3 => "River", 4 => "Showdown", _ => "Poker"
+        };
+        status.Text = $"{street}  ·  Pot {state["pot"]}";
         if (state["result"] is JsonValue result) status.Text = result.GetValue<string>();
         if (state["phase"]!.GetValue<string>() == "gameOver") status.Text += "  ·  Game over";
         var page = new StackPanel { Spacing = 12, Margin = new Thickness(0, 12, 0, 8) };
@@ -56,7 +60,8 @@ public sealed partial class MainWindow
         var panel = new StackPanel { Spacing = 5 };
         panel.Children.Add(Controls.Text(seat == 0 ? "You" : player["name"]!.GetValue<string>(), 13, FontWeights.SemiBold));
         panel.Children.Add(Controls.Text($"{player["stack"]} chips  ·  bet {player["bet"]}", 11));
-        var show = seat == 0 || game["handsAreRevealed"]?.GetValue<bool>() == true || game["street"]?.GetValue<string>() == "showdown";
+        var revealed = game["handsAreRevealed"]?.GetValue<bool>() == true || game["street"]?.GetValue<int>() == 4;
+        var show = seat == 0 || (revealed && player["status"]?.GetValue<string>() != "folded");
         var cards = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, HorizontalAlignment = HorizontalAlignment.Center };
         foreach (var card in player["holeCards"]!.AsArray()) cards.Children.Add(Controls.Card(Controls.CardCode(card), !show, width: 43));
         panel.Children.Add(cards);
