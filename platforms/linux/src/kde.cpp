@@ -13,6 +13,8 @@
 #include <QListWidget>
 #include <QVBoxLayout>
 #include <QMessageBox>
+#include <QSettings>
+#include <QStandardPaths>
 #include <glib.h>
 
 static QString asset(const char *folder, const QString &name) {
@@ -20,10 +22,18 @@ static QString asset(const char *folder, const QString &name) {
     return QString::fromUtf8(path);
 }
 
+static bool desktopAnimationsEnabled() {
+    if (qEnvironmentVariableIsSet("TABLETOP_REDUCE_MOTION"))
+        return false;
+    const QString file = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/kdeglobals";
+    QSettings settings(file, QSettings::IniFormat);
+    return settings.value(QStringLiteral("KDE/AnimationDurationFactor"), 1.0).toDouble() > 0;
+}
+
 class Board final : public QWidget {
   public:
     Board() {
-        setMinimumSize(580, 348);
+        setMinimumSize(320, 220);
         setMouseTracking(true);
     }
 
@@ -34,7 +44,8 @@ class Board final : public QWidget {
         auto surface = cairo_image_surface_create_for_data(frame.bits(), CAIRO_FORMAT_ARGB32, frame.width(),
                                                            frame.height(), frame.bytesPerLine());
         auto cr = cairo_create(surface);
-        table_draw(cr, frame.width(), frame.height());
+        cairo_scale(cr, scale, scale);
+        table_draw(cr, width(), height());
         cairo_destroy(cr);
         cairo_surface_destroy(surface);
         QPainter(this).drawImage(0, 0, frame);
@@ -60,7 +71,7 @@ class Window final : public QMainWindow {
     QMenu *variants;
     QToolBar *actions = new QToolBar(tr("Moves"), this);
     QTimer clock, smoke;
-    int visited = 0;
+    int visited = 0, settingsFrame = 0;
 
     void home() {
         table_leave();
@@ -143,6 +154,14 @@ class Window final : public QMainWindow {
                                    [this] { home(); });
         back->setShortcut(QKeySequence::Back);
         variants = gameMenu->addMenu(QIcon::fromTheme("document-new"), tr("&New game"));
+        gameMenu->addAction(QIcon::fromTheme("edit-undo"), tr("&Undo"), this, [] { table_command("undo"); })
+            ->setShortcut(QKeySequence::Undo);
+        gameMenu->addAction(QIcon::fromTheme("edit-redo"), tr("&Redo"), this, [] { table_command("redo"); })
+            ->setShortcut(QKeySequence::Redo);
+        gameMenu->addAction(QIcon::fromTheme("help-hint"), tr("&Hint"), this, [] { table_command("hint"); })
+            ->setShortcut(QKeySequence(tr("Ctrl+H")));
+        gameMenu->addAction(tr("&Auto finish"), this, [] { table_command("autoFinish"); })
+            ->setShortcut(QKeySequence(tr("Ctrl+E")));
         gameMenu->addSeparator();
         gameMenu->addAction(QIcon::fromTheme("application-exit"), tr("&Quit"), this, &Window::close)
             ->setShortcut(QKeySequence::Quit);
@@ -158,6 +177,8 @@ class Window final : public QMainWindow {
         addToolBar(Qt::BottomToolBarArea, actions);
         home();
         connect(&clock, &QTimer::timeout, this, [this] {
+            if (settingsFrame++ % 60 == 0)
+                table_set_animations_enabled(desktopAnimationsEnabled());
             int event = table_tick();
             library->setEnabled(!table.busy);
             actions->setEnabled(!table.busy);
@@ -167,10 +188,11 @@ class Window final : public QMainWindow {
             if (event != IDLE)
                 board->update();
         });
+        clock.setTimerType(Qt::PreciseTimer);
         clock.start(16);
         if (qEnvironmentVariableIsSet("TABLETOP_SMOKE")) {
             connect(&smoke, &QTimer::timeout, this, [this] {
-                if (table.busy)
+                if (table.busy || table_animating())
                     return;
                 if (table.error)
                     qFatal("Game failed to load");

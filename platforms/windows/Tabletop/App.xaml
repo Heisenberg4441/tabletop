@@ -9,6 +9,57 @@
       <SolidColorBrush x:Key="TabletopRoom" Color="#111714" />
       <SolidColorBrush x:Key="TabletopFelt" Color="#175640" />
       <SolidColorBrush x:Key="TabletopGold" Color="#D4B46A" />
+      <Style x:Key="TabletopCardButtonStyle" TargetType="Button">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate TargetType="Button">
+              <Grid Background="Transparent">
+                <VisualStateManager.VisualStateGroups>
+                  <VisualStateGroup x:Name="CommonStates">
+                    <VisualState x:Name="Normal" />
+                    <VisualState x:Name="PointerOver" />
+                    <VisualState x:Name="Pressed" />
+                    <VisualState x:Name="Disabled">
+                      <VisualState.Setters>
+                        <Setter TargetName="CardContent.Opacity" Value="0.45" />
+                      </VisualState.Setters>
+                    </VisualState>
+                  </VisualStateGroup>
+                  <VisualStateGroup x:Name="FocusStates">
+                    <VisualState x:Name="Unfocused" />
+                    <VisualState x:Name="Focused">
+                      <VisualState.Setters>
+                        <Setter TargetName="FocusRing.Visibility" Value="Visible" />
+                      </VisualState.Setters>
+                    </VisualState>
+                    <VisualState x:Name="PointerFocused" />
+                  </VisualStateGroup>
+                </VisualStateManager.VisualStateGroups>
+                <ContentPresenter x:Name="CardContent"
+                                  Content="{TemplateBinding Content}"
+                                  HorizontalAlignment="Stretch"
+                                  VerticalAlignment="Stretch" />
+                <Rectangle x:Name="FocusRing"
+                           Visibility="Collapsed"
+                           Margin="-4"
+                           RadiusX="3"
+                           RadiusY="3"
+                           Stroke="{ThemeResource SystemControlForegroundBaseHighBrush}"
+                           StrokeThickness="2"
+                           StrokeDashArray="1 1"
+                           IsHitTestVisible="False" />
+              </Grid>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Style>
     </ResourceDictionary>
   </Application.Resources>
 </Application>

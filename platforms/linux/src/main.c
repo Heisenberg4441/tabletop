@@ -89,7 +89,10 @@ static void home(GtkButton *button, gpointer data) {
     adw_window_title_set_subtitle(ADW_WINDOW_TITLE(heading), "");
 }
 
-static gboolean tick(gpointer data) {
+static gboolean tick(GtkWidget *widget, GdkFrameClock *clock, gpointer data) {
+    gboolean enabled = TRUE;
+    g_object_get(gtk_settings_get_default(), "gtk-enable-animations", &enabled, NULL);
+    table_set_animations_enabled(enabled && !g_getenv("TABLETOP_REDUCE_MOTION"));
     int event = table_tick();
     gtk_widget_set_sensitive(library, !table.busy);
     gtk_widget_set_sensitive(actions, !table.busy);
@@ -101,15 +104,45 @@ static gboolean tick(gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
+static gboolean key_pressed(GtkEventControllerKey *controller, guint keyval, guint keycode,
+                            GdkModifierType state, gpointer data) {
+    if (!(state & GDK_CONTROL_MASK))
+        return FALSE;
+    const char *command = NULL;
+    if (keyval == GDK_KEY_z)
+        command = state & GDK_SHIFT_MASK ? "redo" : "undo";
+    else if (keyval == GDK_KEY_y)
+        command = "redo";
+    else if (keyval == GDK_KEY_h)
+        command = "hint";
+    else if (keyval == GDK_KEY_e)
+        command = "autoFinish";
+    else if (keyval >= GDK_KEY_1 && keyval <= GDK_KEY_5) {
+        open_game(NULL, GINT_TO_POINTER(keyval - GDK_KEY_1));
+        return TRUE;
+    } else if (keyval == GDK_KEY_n && table.game) {
+        gtk_menu_button_popup(GTK_MENU_BUTTON(new_game));
+        return TRUE;
+    }
+    if (!command)
+        return FALSE;
+    table_command(command);
+    gtk_widget_queue_draw(canvas);
+    return TRUE;
+}
+
 static gboolean close_window(GtkWindow *sender, gpointer data) {
     // A close and a frame can be ready in the same main-loop iteration.
-    g_clear_handle_id(&frame_timer, g_source_remove);
+    if (frame_timer) {
+        gtk_widget_remove_tick_callback(GTK_WIDGET(window), frame_timer);
+        frame_timer = 0;
+    }
     g_clear_handle_id(&smoke_timer, g_source_remove);
     return FALSE;
 }
 
 static gboolean smoke_next(gpointer data) {
-    if (table.busy)
+    if (table.busy || table_animating())
         return G_SOURCE_CONTINUE;
     if (table.error)
         g_error("Engine failed for %s", table.game->name);
@@ -219,7 +252,7 @@ static void activate(AdwApplication *app, gpointer data) {
     play = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     canvas = gtk_drawing_area_new();
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(canvas), draw, NULL, NULL);
-    gtk_widget_set_size_request(canvas, 580, 348);
+    gtk_widget_set_size_request(canvas, 320, 220);
     gtk_widget_set_vexpand(canvas, TRUE);
     GtkGesture *press = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(press), 0);
@@ -237,9 +270,12 @@ static void activate(AdwApplication *app, gpointer data) {
     gtk_stack_add_child(GTK_STACK(stack), library);
     gtk_stack_add_child(GTK_STACK(stack), play);
     home(NULL, NULL);
+    GtkEventController *keys = gtk_event_controller_key_new();
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(key_pressed), NULL);
+    gtk_widget_add_controller(GTK_WIDGET(window), keys);
     gtk_window_present(window);
     g_signal_connect(window, "close-request", G_CALLBACK(close_window), NULL);
-    frame_timer = g_timeout_add(16, tick, NULL);
+    frame_timer = gtk_widget_add_tick_callback(GTK_WIDGET(window), tick, NULL, NULL);
     if (smoke)
         smoke_timer = g_timeout_add(250, smoke_next, NULL);
 }

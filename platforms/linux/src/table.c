@@ -1,5 +1,6 @@
 #include "table.h"
 #include "engine.h"
+#include "solitaire.h"
 #include <math.h>
 #include <pango/pangocairo.h>
 
@@ -38,6 +39,15 @@ static double pool_aim;
 static gboolean aim_locked;
 static gint64 replay_start, bot_due;
 static const char *automatic;
+static SolitaireAnimation solitaire_animation;
+static SolitaireLayout solitaire_layout;
+static double solitaire_width, solitaire_height, win_started;
+static int solitaire_layout_valid, solitaire_won, win_pending;
+static int animations_enabled = 1, animation_dirty;
+static JsonObject *pending_click;
+static char requested_action[32];
+
+static double animation_time(void) { return g_get_monotonic_time() / (double)G_USEC_PER_SEC; }
 
 static const char *suits[] = {"♣", "♦", "♥", "♠"};
 static const char *ranks[] = {"A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"};
@@ -103,25 +113,130 @@ static void rounded(cairo_t *cr, double x, double y, double w, double h, double 
 }
 
 static void draw_card(cairo_t *cr, int code, int down, double x, double y, double w) {
-    if (code < 0 || code > 51)
+    if (code < 0 || code > 51 || w <= 0)
         return;
-    double h = w * 1.4;
-    rounded(cr, x, y, w, h, 7);
-    cairo_set_source_rgb(cr, down ? 0.10 : 0.97, down ? 0.20 : 0.96, down ? 0.34 : 0.92);
-    cairo_fill_preserve(cr);
-    cairo_set_source_rgba(cr, 0.7, 0.7, 0.65, 1);
-    cairo_set_line_width(cr, 1);
-    cairo_stroke(cr);
+    double h = w * 1.4, radius = w * 0.065;
+    cairo_save(cr);
+    rounded(cr, x + w * 0.012, y + w * 0.025, w, h, radius);
+    cairo_set_source_rgba(cr, 0, 0, 0, 0.30);
+    cairo_fill(cr);
+    rounded(cr, x, y, w, h, radius);
+    cairo_clip(cr);
+    cairo_pattern_t *paper = cairo_pattern_create_linear(x, y, x + w, y + h);
     if (down) {
-        text(cr, "◆", x + w / 2, y + h / 2 - 15, w * 0.38, 0.85, 0.72, 0.43, 1);
-        return;
+        cairo_pattern_add_color_stop_rgb(paper, 0, 0.12, 0.29, 0.40);
+        cairo_pattern_add_color_stop_rgb(paper, 1, 0.035, 0.12, 0.22);
+    } else {
+        cairo_pattern_add_color_stop_rgb(paper, 0, 1, 0.995, 0.97);
+        cairo_pattern_add_color_stop_rgb(paper, 1, 0.91, 0.925, 0.90);
     }
+    cairo_set_source(cr, paper);
+    cairo_paint(cr);
+    cairo_pattern_destroy(paper);
+    if (down) {
+        double step = MAX(5, w / 8);
+        cairo_set_line_width(cr, MAX(0.55, w * 0.006));
+        cairo_set_source_rgba(cr, 0.65, 0.83, 0.88, 0.18);
+        for (double d = -h; d < w + h; d += step) {
+            cairo_move_to(cr, x + d, y);
+            cairo_line_to(cr, x + d + h, y + h);
+            cairo_move_to(cr, x + d, y + h);
+            cairo_line_to(cr, x + d + h, y);
+        }
+        cairo_stroke(cr);
+        rounded(cr, x + w * 0.065, y + w * 0.065, w * 0.87, h - w * 0.13, radius * 0.65);
+        cairo_set_source_rgba(cr, 0.88, 0.73, 0.42, 0.72);
+        cairo_set_line_width(cr, MAX(0.8, w * 0.012));
+        cairo_stroke(cr);
+        double cx = x + w / 2, cy = y + h / 2, side = w * 0.25;
+        cairo_move_to(cr, cx, cy - side);
+        cairo_line_to(cr, cx + side, cy);
+        cairo_line_to(cr, cx, cy + side);
+        cairo_line_to(cr, cx - side, cy);
+        cairo_close_path(cr);
+        cairo_set_source_rgba(cr, 0.95, 0.82, 0.52, 0.75);
+        cairo_stroke(cr);
+    }
+    cairo_restore(cr);
+    cairo_save(cr);
+    rounded(cr, x, y, w, h, radius);
+    cairo_set_source_rgba(cr, down ? 0.025 : 0.16, down ? 0.07 : 0.19, down ? 0.11 : 0.17, 0.75);
+    cairo_set_line_width(cr, MAX(0.65, w * 0.007));
+    cairo_stroke(cr);
+    cairo_restore(cr);
+    if (down)
+        return;
+
     double red = code / 13 == 1 || code / 13 == 2;
-    char corner[16];
-    g_snprintf(corner, sizeof corner, "%s%s", ranks[code % 13], suits[code / 13]);
-    text(cr, corner, x + 6, y + 5, w * 0.20, red ? 0.7 : 0.06, red ? 0.08 : 0.08, red ? 0.12 : 0.07, 0);
-    text(cr, suits[code / 13], x + w / 2, y + h / 2 - w * 0.20, w * 0.46, red ? 0.7 : 0.06, red ? 0.08 : 0.08,
-         red ? 0.12 : 0.07, 1);
+    double r = red ? 0.72 : 0.055, g = red ? 0.075 : 0.07, b = red ? 0.13 : 0.085;
+    text(cr, ranks[code % 13], x + w * 0.075, y + w * 0.045, w * 0.205, r, g, b, 0);
+    text(cr, suits[code / 13], x + w * 0.075, y + w * 0.265, w * 0.19, r, g, b, 0);
+    text(cr, suits[code / 13], x + w / 2, y + h * 0.42, w * 0.48, r, g, b, 1);
+    cairo_save(cr);
+    cairo_translate(cr, x + w * 0.925, y + h - w * 0.045);
+    cairo_rotate(cr, G_PI);
+    text(cr, ranks[code % 13], 0, 0, w * 0.16, r, g, b, 0);
+    text(cr, suits[code / 13], 0, w * 0.18, w * 0.15, r, g, b, 0);
+    cairo_restore(cr);
+}
+
+static int copy_cards(JsonArray *source, unsigned char *destination) {
+    if (!source)
+        return 0;
+    int count = MIN(SOLITAIRE_CARD_COUNT, (int)json_array_get_length(source));
+    for (int i = 0; i < count; i++)
+        destination[i] = card_code(member(source, i));
+    return count;
+}
+
+static void solitaire_board(SolitaireBoard *board) {
+    memset(board, 0, sizeof *board);
+    JsonObject *game = object(response, "state");
+    board->stock_count = copy_cards(array(game, "stock"), board->stock);
+    board->waste_count = copy_cards(array(game, "waste"), board->waste);
+    JsonArray *foundations = array(game, "foundations");
+    for (int i = 0; i < 4; i++)
+        board->foundations[i] = (int)json_array_get_int_element(foundations, i);
+    JsonArray *tableau = array(game, "tableau");
+    for (int column = 0; column < 7; column++) {
+        JsonObject *pile = member_object(tableau, column);
+        board->down_count[column] = copy_cards(array(pile, "down"), board->tableau_down[column]);
+        board->up_count[column] = copy_cards(array(pile, "up"), board->tableau_up[column]);
+    }
+    board->waste_fan = number(game, "wasteFan");
+}
+
+static void clear_pending_click(void) {
+    if (pending_click)
+        json_object_unref(pending_click);
+    pending_click = NULL;
+}
+
+static void reset_solitaire_presentation(void) {
+    solitaire_animation_reset(&solitaire_animation);
+    solitaire_layout_valid = 0;
+    solitaire_won = win_pending = 0;
+    win_started = 0;
+    clear_pending_click();
+}
+
+void table_set_animations_enabled(int enabled) {
+    int was_active = table_animating();
+    animations_enabled = enabled != 0;
+    if (!animations_enabled) {
+        solitaire_animation_reset(&solitaire_animation);
+        win_started = 0;
+        win_pending = 0;
+        animation_dirty |= was_active;
+    }
+}
+
+int table_animating(void) {
+    if (!current || strcmp(current, "solitaire"))
+        return 0;
+    double now = animation_time();
+    return solitaire_animation_busy(&solitaire_animation, now) || win_pending ||
+           (win_started > 0 && now - win_started < 10.5);
 }
 
 // One request at a time. Only the UI thread swaps the visible snapshot.
@@ -155,6 +270,7 @@ static void call_game(const char *action, JsonObject *params) {
     Request *request = g_new(Request, 1);
     *request = (Request){current, g_strdup(action), params};
     automatic = NULL;
+    g_strlcpy(requested_action, action ? action : "", sizeof requested_action);
     table.busy = 1;
     g_atomic_int_set(&completed, 0);
     deadline = g_get_monotonic_time() + 90 * G_USEC_PER_SEC;
@@ -168,6 +284,7 @@ void table_leave(void) {
     current = NULL;
     table.game = NULL;
     table.replay = 0;
+    reset_solitaire_presentation();
     clear_response();
 }
 
@@ -199,6 +316,7 @@ void table_new(int choice) {
     g_autoptr(JsonNode) params = json_from_string(table.game->settings[choice], NULL);
     pool_aim = 0;
     aim_locked = FALSE;
+    clear_pending_click();
     call_game("new", json_object_ref(json_node_get_object(params)));
 }
 
@@ -260,6 +378,15 @@ void table_act(int index) {
         return;
     }
     call_game(name, NULL);
+}
+
+void table_command(const char *action) {
+    for (int i = 0; i < table.count; i++) {
+        if (!strcmp(table.actions[i].action, action)) {
+            table_act(i);
+            return;
+        }
+    }
 }
 
 static void refresh(void) {
@@ -386,6 +513,42 @@ static void refresh(void) {
 
 static double replay_time(void) { return (g_get_monotonic_time() - replay_start) / 1e6; }
 
+static void prepare_solitaire_transition(void) {
+    SolitaireBoard board;
+    solitaire_board(&board);
+    if (solitaire_width < 1 || solitaire_height < 1) {
+        solitaire_width = 1120;
+        solitaire_height = 660;
+    }
+    SolitaireLayout next, previous = solitaire_layout;
+    solitaire_compute_layout(&board, solitaire_width, solitaire_height, &next);
+    int had_layout = solitaire_layout_valid;
+    int was_won = solitaire_won;
+    double now = animation_time();
+    solitaire_animation_transition(&solitaire_animation, had_layout ? &previous : NULL, &next, now,
+                                   !strcmp(requested_action, "new"), animations_enabled);
+    solitaire_layout = next;
+    solitaire_layout_valid = 1;
+    solitaire_won = boolean(response, "won");
+    win_started = 0;
+    win_pending = solitaire_won && !was_won && animations_enabled;
+}
+
+static void ensure_solitaire_layout(double width, double height) {
+    if (solitaire_layout_valid && fabs(width - solitaire_width) < 0.01 &&
+        fabs(height - solitaire_height) < 0.01)
+        return;
+    SolitaireBoard board;
+    solitaire_board(&board);
+    solitaire_width = width;
+    solitaire_height = height;
+    solitaire_compute_layout(&board, width, height, &solitaire_layout);
+    solitaire_layout_valid = 1;
+    solitaire_animation_reset(&solitaire_animation);
+    win_started = win_started > 0 && solitaire_won ? animation_time() - 11 : 0;
+    win_pending = 0;
+}
+
 int table_tick(void) {
     if (worker) {
         if (!g_atomic_int_get(&completed)) {
@@ -418,6 +581,8 @@ int table_tick(void) {
         }
         clear_response();
         response = next;
+        if (!g_strcmp0(current, "solitaire"))
+            prepare_solitaire_transition();
         if (object(response, "replay")) {
             replay_start = g_get_monotonic_time();
             table.replay = 1;
@@ -425,6 +590,11 @@ int table_tick(void) {
             return REFRESH;
         }
         refresh();
+        if (pending_click && current && !table.replay) {
+            JsonObject *queued = pending_click;
+            pending_click = NULL;
+            call_game("click", queued);
+        }
         return REFRESH;
     }
     if (table.replay) {
@@ -433,6 +603,21 @@ int table_tick(void) {
         table.replay = 0;
         refresh();
         return REFRESH;
+    }
+    if (animation_dirty) {
+        animation_dirty = 0;
+        return REPAINT;
+    }
+    if (current && !strcmp(current, "solitaire")) {
+        double now = animation_time();
+        int moving = solitaire_animation_tick(&solitaire_animation, now);
+        if (win_pending && !solitaire_animation_busy(&solitaire_animation, now)) {
+            win_pending = 0;
+            win_started = now;
+            moving = 1;
+        }
+        if (moving || (win_started > 0 && now - win_started < 10.5))
+            return REPAINT;
     }
     if (automatic && g_get_monotonic_time() >= bot_due)
         call_game(automatic, NULL);
@@ -467,30 +652,168 @@ static int replay_ball(int n, double *x, double *y) {
     }
     return 0;
 }
-static void draw_solitaire(cairo_t *cr) {
-    JsonObject *game = object(response, "state");
-    JsonArray *stock = array(game, "stock"), *waste = array(game, "waste"),
-              *foundations = array(game, "foundations"), *tableau = array(game, "tableau");
-    if (json_array_get_length(stock))
-        draw_card(cr, 0, 1, 30, 25, 78);
-    else
-        text(cr, "Recycle", 69, 68, 17, 1, 1, 1, 1);
-    if (json_array_get_length(waste))
-        draw_card(cr, card_code(member(waste, json_array_get_length(waste) - 1)), 0, 135, 25, 78);
-    for (int i = 0; i < 4; i++) {
-        int height = (int)json_node_get_int(member(foundations, i));
-        if (height)
-            draw_card(cr, i * 13 + height - 1, 0, 510 + i * 110, 25, 78);
+static void paint_felt(cairo_t *cr, double width, double height) {
+    cairo_pattern_t *felt = cairo_pattern_create_radial(width * 0.46, height * 0.35, 20,
+                                                        width * 0.5, height * 0.45,
+                                                        MAX(width, height) * 0.75);
+    cairo_pattern_add_color_stop_rgb(felt, 0, 0.105, 0.34, 0.255);
+    cairo_pattern_add_color_stop_rgb(felt, 1, 0.025, 0.13, 0.105);
+    cairo_set_source(cr, felt);
+    cairo_paint(cr);
+    cairo_pattern_destroy(felt);
+    cairo_set_source_rgba(cr, 1, 1, 1, 0.012);
+    cairo_set_line_width(cr, 0.6);
+    for (double y = 1; y < height; y += 5) {
+        cairo_move_to(cr, 0, y);
+        cairo_line_to(cr, width, y + 1);
     }
-    for (int col = 0; col < 7; col++) {
-        JsonObject *column = member_object(tableau, col);
-        JsonArray *down = array(column, "down"), *up = array(column, "up");
-        double y = 175;
-        for (guint i = 0; i < json_array_get_length(down); i++, y += 12)
-            draw_card(cr, 0, 1, 30 + col * 110, y, 78);
-        for (guint i = 0; i < json_array_get_length(up); i++) {
-            draw_card(cr, card_code(member(up, i)), 0, 30 + col * 110, y, 78);
-            y += fmin(32, 280.0 / json_array_get_length(up));
+    cairo_stroke(cr);
+}
+
+static double solitaire_column_x(int column) {
+    return solitaire_layout.origin_x + column * (solitaire_layout.card_width + solitaire_layout.column_gap);
+}
+
+static void draw_slot(cairo_t *cr, double x, double y, int suit, int stock) {
+    double w = solitaire_layout.card_width, h = solitaire_layout.card_height;
+    rounded(cr, x + 0.75, y + 0.75, w - 1.5, h - 1.5, solitaire_layout.corner_radius);
+    cairo_set_source_rgba(cr, 0, 0, 0, 0.08);
+    cairo_fill_preserve(cr);
+    cairo_set_source_rgba(cr, 0.85, 0.94, 0.89, 0.22);
+    cairo_set_line_width(cr, MAX(0.8, w * 0.010));
+    cairo_stroke(cr);
+    if (suit >= 0) {
+        text(cr, suits[suit], x + w / 2, y + h * 0.29, w * 0.43, 0.78, 0.88, 0.83, 1);
+    } else if (stock) {
+        double cx = x + w / 2, cy = y + h / 2, radius = w * 0.19;
+        cairo_set_source_rgba(cr, 0.85, 0.94, 0.89, 0.38);
+        cairo_set_line_width(cr, MAX(1.2, w * 0.022));
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_arc(cr, cx, cy, radius, -G_PI * 0.35, G_PI * 1.15);
+        cairo_stroke(cr);
+        double ax = cx + radius * cos(-G_PI * 0.35), ay = cy + radius * sin(-G_PI * 0.35);
+        cairo_move_to(cr, ax - radius * 0.45, ay - radius * 0.45);
+        cairo_line_to(cr, ax, ay);
+        cairo_line_to(cr, ax + radius * 0.45, ay + radius * 0.12);
+        cairo_stroke(cr);
+    }
+}
+
+static void draw_visual_card(cairo_t *cr, const SolitairePlacement *placement, SolitaireVisual visual) {
+    double w = solitaire_layout.card_width, h = solitaire_layout.card_height;
+    cairo_save(cr);
+    if (visual.moving && visual.lift > 0.01) {
+        rounded(cr, visual.x + w * 0.035, visual.y + h * (0.025 + visual.lift * 0.035), w, h,
+                solitaire_layout.corner_radius);
+        cairo_set_source_rgba(cr, 0, 0, 0, 0.16 + visual.lift * 0.15);
+        cairo_fill(cr);
+    }
+    cairo_translate(cr, visual.x + w / 2, visual.y);
+    cairo_scale(cr, visual.scale_x, 1);
+    draw_card(cr, placement->code, !visual.face_up, -w / 2, 0, w);
+    cairo_restore(cr);
+}
+
+static int covered_card(const SolitaireBoard *board, const SolitairePlacement *placement) {
+    if (placement->pile == SOLITAIRE_STOCK)
+        return placement->index_in_pile < board->stock_count - 1;
+    if (placement->pile == SOLITAIRE_FOUNDATION)
+        return placement->index_in_pile < board->foundations[placement->pile_index] - 1;
+    if (placement->pile == SOLITAIRE_WASTE) {
+        int fan = CLAMP(board->waste_fan, 1, 3);
+        return placement->index_in_pile < board->waste_count - fan;
+    }
+    return 0;
+}
+
+static double win_launch_time(const SolitairePlacement *placement) {
+    int rank = placement->code % 13, suit = placement->code / 13;
+    return win_started + ((12 - rank) * 4 + suit) * 0.09;
+}
+
+static int win_position(const SolitairePlacement *placement, double now, double *x, double *y) {
+    double t = now - win_launch_time(placement);
+    if (t < 0)
+        return 0;
+    double w = solitaire_layout.card_width;
+    double direction = placement->pile_index < 2 ? 1 : -1;
+    double speed = w * (1.55 + ((placement->code * 37) % 90) / 100.0);
+    *x = placement->x + direction * speed * t;
+    if (*x < -w * 1.5 || *x > solitaire_layout.width + w * 0.5 || t > 6)
+        return -1;
+    double floor_y = solitaire_layout.height - solitaire_layout.card_height - MAX(3, w * 0.04);
+    double start_y = placement->y, velocity = -w * (2.1 + (placement->code % 5) * 0.11);
+    double gravity = w * 8.2;
+    for (int bounce = 0; bounce < 12; bounce++) {
+        double discriminant = velocity * velocity - 2 * gravity * (start_y - floor_y);
+        double impact = discriminant >= 0 ? (-velocity + sqrt(discriminant)) / gravity : t + 1;
+        if (impact >= 0 && impact < t) {
+            t -= impact;
+            start_y = floor_y;
+            velocity = -(velocity + gravity * impact) * 0.74;
+            if (fabs(velocity) < w * 1.15)
+                velocity = -w * 1.45;
+            continue;
+        }
+        break;
+    }
+    *y = start_y + velocity * t + gravity * t * t / 2;
+    return 1;
+}
+
+static void draw_solitaire(cairo_t *cr, double width, double height) {
+    ensure_solitaire_layout(width, height);
+    SolitaireBoard board;
+    solitaire_board(&board);
+    draw_slot(cr, solitaire_column_x(0), solitaire_layout.top_y, -1, !board.stock_count);
+    draw_slot(cr, solitaire_column_x(1), solitaire_layout.top_y, -1, 0);
+    for (int suit = 0; suit < 4; suit++)
+        draw_slot(cr, solitaire_column_x(3 + suit), solitaire_layout.top_y, suit, 0);
+    for (int column = 0; column < 7; column++)
+        draw_slot(cr, solitaire_column_x(column), solitaire_layout.tableau_y, -1, 0);
+
+    double now = animation_time();
+    int cascading = win_started > 0;
+    for (int moving = 0; moving <= 1; moving++) {
+        for (int i = 0; i < solitaire_layout.placement_count; i++) {
+            const SolitairePlacement *placement = &solitaire_layout.placements[i];
+            SolitaireVisual visual = solitaire_animation_sample(&solitaire_animation, placement, now);
+            if (visual.moving != moving || (covered_card(&board, placement) && !visual.moving))
+                continue;
+            if (cascading && now >= win_launch_time(placement))
+                continue;
+            draw_visual_card(cr, placement, visual);
+        }
+    }
+    if (!cascading)
+        return;
+    for (int suit_pass = 0; suit_pass < 2; suit_pass++) {
+        for (int i = 0; i < solitaire_layout.placement_count; i++) {
+            const SolitairePlacement *placement = &solitaire_layout.placements[i];
+            if (placement->pile != SOLITAIRE_FOUNDATION)
+                continue;
+            double x, y;
+            if (win_position(placement, now, &x, &y) != 1)
+                continue;
+            if (!suit_pass) {
+                for (int trail = 3; trail >= 1; trail--) {
+                    double tx, ty;
+                    if (win_position(placement, now - trail * 0.035, &tx, &ty) != 1)
+                        continue;
+                    cairo_save(cr);
+                    cairo_push_group(cr);
+                    SolitaireVisual ghost = {.x = tx, .y = ty, .scale_x = 1, .face_up = 1};
+                    draw_visual_card(cr, placement, ghost);
+                    cairo_pattern_t *group = cairo_pop_group(cr);
+                    cairo_set_source(cr, group);
+                    cairo_paint_with_alpha(cr, 0.035 + (3 - trail) * 0.025);
+                    cairo_pattern_destroy(group);
+                    cairo_restore(cr);
+                }
+            } else {
+                SolitaireVisual flying = {.x = x, .y = y, .scale_x = 1, .face_up = 1, .moving = 1, .lift = 0.5};
+                draw_visual_card(cr, placement, flying);
+            }
         }
     }
 }
@@ -651,29 +974,32 @@ static void draw_pool(cairo_t *cr) {
 }
 
 void table_draw(cairo_t *cr, double width, double height) {
-    double scale = fmin(width / 1000, height / 600);
-    if (scale <= 0)
+    if (width <= 0 || height <= 0)
         return;
+    cairo_save(cr);
+    paint_felt(cr, width, height);
+    if (response && current && !g_strcmp0(current, "solitaire")) {
+        draw_solitaire(cr, width, height);
+        cairo_restore(cr);
+        return;
+    }
+    cairo_restore(cr);
+    double scale = fmin(width / 1000, height / 600);
+    cairo_save(cr);
     cairo_translate(cr, (width - scale * 1000) / 2, (height - scale * 600) / 2);
     cairo_scale(cr, scale, scale);
-    cairo_pattern_t *felt = cairo_pattern_create_radial(500, 240, 40, 500, 240, 670);
-    cairo_pattern_add_color_stop_rgb(felt, 0, 0.12, 0.39, 0.29);
-    cairo_pattern_add_color_stop_rgb(felt, 1, 0.035, 0.18, 0.14);
-    cairo_set_source(cr, felt);
-    cairo_paint(cr);
-    cairo_pattern_destroy(felt);
-    if (!response || !current)
-        return;
-    if (!g_strcmp0(current, "solitaire"))
-        draw_solitaire(cr);
-    else if (!g_strcmp0(current, "blackjack"))
-        draw_blackjack(cr);
-    else if (!g_strcmp0(current, "durak"))
-        draw_durak(cr);
-    else if (!g_strcmp0(current, "poker"))
-        draw_poker(cr);
-    else if (!g_strcmp0(current, "pool"))
-        draw_pool(cr);
+    paint_felt(cr, 1000, 600);
+    if (response && current) {
+        if (!g_strcmp0(current, "blackjack"))
+            draw_blackjack(cr);
+        else if (!g_strcmp0(current, "durak"))
+            draw_durak(cr);
+        else if (!g_strcmp0(current, "poker"))
+            draw_poker(cr);
+        else if (!g_strcmp0(current, "pool"))
+            draw_pool(cr);
+    }
+    cairo_restore(cr);
 }
 
 static void durak_play_card(int code) {
@@ -707,42 +1033,46 @@ static void durak_play_card(int code) {
     json_object_unref(p);
 }
 
+static void solitaire_click(double x, double y, double width, double height) {
+    ensure_solitaire_layout(width, height);
+    SolitaireBoard board;
+    solitaire_board(&board);
+    SolitaireHit hit = solitaire_hit_test(&board, &solitaire_layout, x, y);
+    if (hit.kind == SOLITAIRE_HIT_NONE)
+        return;
+    JsonObject *p = json_object_new();
+    if (hit.kind == SOLITAIRE_HIT_STOCK)
+        json_object_set_string_member(p, "target", "stock");
+    else if (hit.kind == SOLITAIRE_HIT_WASTE)
+        json_object_set_string_member(p, "target", "waste");
+    else {
+        json_object_set_string_member(p, "target", "tableau");
+        json_object_set_int_member(p, "column", hit.column);
+        json_object_set_int_member(p, "depth", hit.depth);
+    }
+    if (table.busy) {
+        clear_pending_click();
+        pending_click = p;
+    } else {
+        call_game("click", p);
+    }
+}
+
 void table_click(double x, double y, double width, double height, int secondary) {
-    if (!response || !current || table.error || table.busy || table.replay || automatic ||
-        boolean(response, "over"))
+    if (!response || !current || table.error || table.replay || automatic || boolean(response, "over"))
+        return;
+    if (!strcmp(current, "solitaire")) {
+        if (!secondary)
+            solitaire_click(x, y, width, height);
+        return;
+    }
+    if (table.busy)
         return;
     double scale = fmin(width / 1000, height / 600);
-    if (scale <= 0)
-        return;
-    if (secondary && strcmp(current, "pool"))
+    if (scale <= 0 || (secondary && strcmp(current, "pool")))
         return;
     double lx = (x - width / 2) / scale + 500, ly = (y - height / 2) / scale + 300;
-    if (!strcmp(current, "solitaire")) {
-        JsonObject *p = json_object_new();
-        if (ly >= 25 && ly <= 135 && lx >= 30 && lx <= 108)
-            json_object_set_string_member(p, "target", "stock");
-        else if (ly >= 25 && ly <= 135 && lx >= 135 && lx <= 213)
-            json_object_set_string_member(p, "target", "waste");
-        else {
-            int col = floor((lx - 30) / 110);
-            if (col < 0 || col > 6 || lx > 108 + col * 110) {
-                json_object_unref(p);
-                return;
-            }
-            JsonObject *column = member_object(array(object(response, "state"), "tableau"), col);
-            int count = json_array_get_length(array(column, "up"));
-            double start = 175 + 12 * json_array_get_length(array(column, "down"));
-            double step = fmin(32, 280.0 / MAX(1, count));
-            if (!count || ly < start || ly > start + step * (count - 1) + 110) {
-                json_object_unref(p);
-                return;
-            }
-            json_object_set_string_member(p, "target", "tableau");
-            json_object_set_int_member(p, "column", col);
-            json_object_set_int_member(p, "depth", MAX(0, count - 1 - (int)((ly - start) / step)));
-        }
-        call_game("click", p);
-    } else if (!strcmp(current, "durak") && ly >= 430 && ly <= 523) {
+    if (!strcmp(current, "durak") && ly >= 430 && ly <= 523) {
         JsonArray *hand = json_node_get_array(member(array(object(response, "state"), "hands"), 0));
         int count = json_array_get_length(hand);
         double offset = lx - hand_left(count), step = hand_step(count);

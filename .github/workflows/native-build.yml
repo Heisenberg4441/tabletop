@@ -46,10 +46,18 @@ jobs:
       - name: Test the engine
         timeout-minutes: 5
         run: python3 Tools/engine-smoke.py .build-linux/release/Tabletop
+      - name: Share the statically linked engine with Fedora
+        uses: actions/upload-artifact@v6
+        with:
+          name: tabletop-linux-engine
+          path: .build-linux/release/Tabletop
+          include-hidden-files: true
+          if-no-files-found: error
       - name: Build both shells and the Debian package
         run: |
           meson setup --buildtype=release platforms/linux/build platforms/linux
           ninja -C platforms/linux/build
+          meson test -C platforms/linux/build --print-errorlogs
           platforms/linux/package.sh
       - name: Test the installed launchers and all five tables
         timeout-minutes: 3
@@ -65,6 +73,57 @@ jobs:
         with:
           name: tabletop-linux
           path: release/tabletop-linux-*
+          if-no-files-found: error
+
+  fedora-rpm:
+    needs: linux
+    runs-on: ubuntu-24.04
+    container:
+      image: registry.fedoraproject.org/fedora:44
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install Fedora build and test dependencies
+        run: |
+          dnf -y --setopt=install_weak_deps=False install \
+            git tar gzip gcc gcc-c++ meson ninja-build pkgconf-pkg-config \
+            gtk4-devel libadwaita-devel json-glib-devel qt6-qtbase-devel \
+            rpm-build redhat-rpm-config desktop-file-utils \
+            xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon dbus-x11
+      - uses: actions/checkout@v6
+      - name: Download the statically linked Swift engine
+        uses: actions/download-artifact@v6
+        with:
+          name: tabletop-linux-engine
+          path: /tmp/tabletop-engine
+      - name: Build native Fedora shells and the RPM
+        run: |
+          meson setup --buildtype=release platforms/linux/build platforms/linux
+          ninja -C platforms/linux/build
+          meson test -C platforms/linux/build --print-errorlogs
+          platforms/linux/package-rpm.sh /tmp/tabletop-engine/Tabletop
+      - name: Install the RPM and test both launchers and all five tables
+        timeout-minutes: 4
+        run: |
+          dnf -y --setopt=install_weak_deps=False install ./release/tabletop-linux-x86_64.rpm
+          test "$(rpm -q --queryformat '%{ARCH}' tabletop)" = x86_64
+          test "$(readlink -f /usr/bin/tabletop)" = /usr/lib64/tabletop/tabletop
+          test -x /usr/lib64/tabletop/tabletop-ui
+          test -x /usr/lib64/tabletop/tabletop-kde
+          test -x /usr/lib64/tabletop/engine/Tabletop
+          desktop-file-validate /usr/share/applications/com.tabletop.games.desktop
+          cd "$RUNNER_TEMP"
+          export XDG_DATA_HOME="$(mktemp -d)" TABLETOP_SMOKE=1 G_DEBUG=fatal-criticals
+          export GTK_A11Y=none GSK_RENDERER=cairo
+          for desktop in GNOME KDE; do
+            XDG_CURRENT_DESKTOP="$desktop" timeout 60s dbus-run-session -- xvfb-run -a /usr/bin/tabletop
+          done
+      - name: Upload the Fedora RPM
+        uses: actions/upload-artifact@v6
+        with:
+          name: tabletop-fedora-rpm
+          path: release/tabletop-linux-x86_64.rpm
           if-no-files-found: error
 
   windows:
