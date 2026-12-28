@@ -36,11 +36,13 @@ public sealed class CardControl : Button
         Padding = new Thickness(0);
         BorderThickness = new Thickness(0);
         Background = new SolidColorBrush(Colors.Transparent);
+        CornerRadius = new CornerRadius(3);
         MinWidth = 0;
         MinHeight = 0;
-        UseSystemFocusVisuals = false;
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        VerticalContentAlignment = VerticalAlignment.Stretch;
+        UseSystemFocusVisuals = true;
         FocusVisualMargin = new Thickness(3);
-        Style = (Style)Application.Current.Resources["TabletopCardButtonStyle"];
 
         var root = new Grid { Width = width, Height = height, RenderTransform = interactionTransform };
         root.Children.Add(new Border

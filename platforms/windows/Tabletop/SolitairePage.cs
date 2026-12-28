@@ -169,7 +169,7 @@ public sealed partial class MainWindow
                 Padding = new Thickness(0),
                 BorderThickness = new Thickness(0),
                 Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                Style = (Style)Application.Current.Resources["TabletopCardButtonStyle"],
+                CornerRadius = new CornerRadius(3),
                 IsEnabled = waste.Count > 0,
                 IsTabStop = waste.Count > 0,
             };

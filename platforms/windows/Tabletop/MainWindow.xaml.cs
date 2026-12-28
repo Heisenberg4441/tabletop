@@ -139,7 +139,8 @@ public sealed partial class MainWindow : Window
             Margin = new Thickness(12, 8, 12, 8),
             Padding = new Thickness(10, 7, 10, 7),
             CornerRadius = new CornerRadius(4),
-            Style = (Style)Application.Current.Resources["TabletopHeaderStyle"],
+            Background = new SolidColorBrush(Color.FromArgb(36, 128, 128, 128)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(64, 128, 128, 128)),
             BorderThickness = new Thickness(1),
         };
         var bar = new Grid { ColumnSpacing = 12 };
