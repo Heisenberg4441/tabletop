@@ -28,7 +28,6 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         Content = RootGrid;
-        RootGrid.FontFamily = new FontFamily("Segoe UI");
         Title = "Tabletop";
         SystemBackdrop = new MicaBackdrop();
         AppWindow.Resize(new SizeInt32(1280, 840));
