@@ -9,6 +9,10 @@
       <SolidColorBrush x:Key="TabletopRoom" Color="#111714" />
       <SolidColorBrush x:Key="TabletopFelt" Color="#175640" />
       <SolidColorBrush x:Key="TabletopGold" Color="#D4B46A" />
+      <Style x:Key="TabletopHeaderStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource LayerFillColorDefaultBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+      </Style>
       <Style x:Key="TabletopCardButtonStyle" TargetType="Button">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
